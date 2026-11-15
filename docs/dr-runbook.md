@@ -205,7 +205,7 @@ weights), triggered by a person. A health-check-driven version stays out of scop
   fresh one ([ADR 0013](adr/0013-connection-discard-and-single-retry.md)); the first request after a promotion can be a
   little slower, but it should not report a stale role.
 - Deployment notes that matter during a drill: the global bootstrap stack is never touched by the deploy or destroy workflows (it is applied
-  by hand with a change set, [ADR 0016](adr/0016-organization-github-role-and-account-baseline.md)); `templates/bootstrap.yaml` is under the
+  by hand with a change set and deleted with the local `scripts/destroy-bootstrap.sh`, [ADR 0016](adr/0016-organization-github-role-and-account-baseline.md)); `templates/bootstrap.yaml` is under the
   51,200 byte inline limit of CloudFormation, and `scripts/deploy.sh` sends any larger template through the artifact bucket of its region.
 
 ## Step 0. Prerequisites and pre-checks

@@ -295,31 +295,40 @@ weights_for_region() {
 # ---------------------------------------------------------------------------------------------
 # Cognito Multi-Region Replication attachment status (spec 002, requirements 6.1 and 6.4)
 # ---------------------------------------------------------------------------------------------
-# cognito_replica_set_status ACTIVE|INACTIVE
-# Updates the regional configuration attachment in AWS_REGION_SECONDARY (us-west-2) via CloudFormation
-# so the replica serves authentication during failover (ACTIVE) and returns to read-only standby on switchback (INACTIVE).
-cognito_replica_set_status() {
-  local desired="$1" stack params
-  [[ "${desired}" == "ACTIVE" || "${desired}" == "INACTIVE" ]] || die "cognito_replica_set_status requires ACTIVE or INACTIVE"
-  stack="$(stack_name "${AWS_REGION_SECONDARY}" cognito)"
+# cognito_stack_set_parameter REGION PARAMETER VALUE
+# Updates ONE parameter of the cognito stack of REGION through CloudFormation (never through a direct service call: a direct
+# UpdateUserPool overwrites every setting that is not repeated, for example the KMS key configuration), keeping every other
+# parameter at its current value. CFN_EXEC_ROLE_ARN (optional) is the CloudFormation execution role. Fails loudly.
+cognito_stack_set_parameter() {
+  local region="$1" key="$2" value="$3" stack params
+  stack="$(stack_name "${region}" cognito)"
   local -a overrides=() args
   if is_dry_run; then
-    overrides=("<current parameters kept>" "ReplicaAttachmentStatus=${desired}")
+    overrides=("<current parameters kept>" "${key}=${value}")
   else
-    params="$(aws cloudformation describe-stacks --region "${AWS_REGION_SECONDARY}" --stack-name "${stack}" --query 'Stacks[0].Parameters' --output json 2>/dev/null)" ||
-      die "stack ${stack} not found in ${AWS_REGION_SECONDARY}"
-    mapfile -t overrides < <(jq -r '.[] | select(.ParameterKey != "ReplicaAttachmentStatus") | "\(.ParameterKey)=\(.ParameterValue)"' <<<"${params}")
-    overrides+=("ReplicaAttachmentStatus=${desired}")
+    params="$(aws cloudformation describe-stacks --region "${region}" --stack-name "${stack}" --query 'Stacks[0].Parameters' --output json 2>/dev/null)" ||
+      die "stack ${stack} not found in ${region}"
+    mapfile -t overrides < <(jq -r --arg key "${key}" '.[] | select(.ParameterKey != $key) | "\(.ParameterKey)=\(.ParameterValue)"' <<<"${params}")
+    overrides+=("${key}=${value}")
   fi
-  args=(cloudformation deploy --region "${AWS_REGION_SECONDARY}" --stack-name "${stack}"
+  args=(cloudformation deploy --region "${region}" --stack-name "${stack}"
     --template-file "${REPO_ROOT}/templates/cognito.yaml" --no-fail-on-empty-changeset --tags "${TAGS[@]}")
   if [[ -n "${CFN_EXEC_ROLE_ARN:-}" ]]; then
     args+=(--role-arn "${CFN_EXEC_ROLE_ARN}")
   fi
   args+=(--parameter-overrides "${overrides[@]}")
-  assert_stack_deployable "${AWS_REGION_SECONDARY}" "${stack}"
-  log "setting Cognito replica regional attachment in ${AWS_REGION_SECONDARY} (${stack}) to ReplicaAttachmentStatus=${desired}"
+  assert_stack_deployable "${region}" "${stack}"
+  log "setting ${key}=${value} on the cognito stack ${stack} in ${region}"
   aws_write "${args[@]}"
+}
+
+# cognito_replica_set_status ACTIVE|INACTIVE
+# Updates the regional configuration attachment in AWS_REGION_SECONDARY (us-west-2) via CloudFormation
+# so the replica serves authentication during failover (ACTIVE) and returns to read-only standby on switchback (INACTIVE).
+cognito_replica_set_status() {
+  local desired="$1"
+  [[ "${desired}" == "ACTIVE" || "${desired}" == "INACTIVE" ]] || die "cognito_replica_set_status requires ACTIVE or INACTIVE"
+  cognito_stack_set_parameter "${AWS_REGION_SECONDARY}" ReplicaAttachmentStatus "${desired}"
 }
 
 # ---------------------------------------------------------------------------------------------

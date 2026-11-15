@@ -13,8 +13,10 @@
 #      from SSM (us-east-2 for the us-east-2 API; us-west-2 for the us-west-2 API) and passes them to sam deploy,
 #      and NEVER reads /drdemo/prod/api-key or passes ApiKeyValue.
 #   4. scripts/destroy.sh --steps 3 deletes the API stacks before the Cognito stacks, lifts DeletionProtection on
-#      the primary user pool, deactivates the replica attachment, deletes the replica Cognito stack before the
-#      primary Cognito stack, and schedules KMS key deletion with a 7-day window.
+#      the primary user pool THROUGH A STACK UPDATE (never update-user-pool), deactivates the replica attachment,
+#      deletes the replica Cognito stack before the primary Cognito stack, and only then schedules both retained KMS
+#      keys with a 7-day window (replica first); reruns: stacks already gone (keys found by tag), primary stack in
+#      DELETE_FAILED (not updated, deleted again), key already pending deletion (left alone).
 #   5. .github/workflows-local/{deploy,destroy,simulate-outage,failover}.sh --help and --dry-run succeed cleanly.
 set -euo pipefail
 
@@ -114,8 +116,16 @@ case "$1 $2" in
       [[ "${args[i]}" == "--region" ]] && region="${args[i+1]}"
       [[ "${args[i]}" == "--stack-name" ]] && stack="${args[i+1]}"
     done
+    if [[ -n "${STUB_GONE:-}" ]] && grep -qE "${STUB_GONE}" <<<"${stack}"; then
+      echo "An error occurred (ValidationError) when calling the DescribeStacks operation: Stack with id ${stack} does not exist" >&2
+      exit 254
+    fi
     if [[ "$*" == *"StackStatus"* ]]; then
-      printf 'CREATE_COMPLETE\n'
+      if [[ -n "${STUB_FAILED:-}" ]] && grep -qE "${STUB_FAILED}" <<<"${stack}"; then
+        printf 'DELETE_FAILED\n'
+      else
+        printf 'CREATE_COMPLETE\n'
+      fi
     elif [[ "$*" == *"OutputKey"* ]]; then
       key="$(grep -oE "OutputKey=='[A-Za-z0-9]+'" <<<"$*" | head -n 1 | cut -d"'" -f2)"
       case "${key}" in
@@ -168,7 +178,21 @@ case "$1 $2" in
     exit 0
     ;;
   "kms describe-key")
-    printf 'Enabled\n'
+    if [[ "$*" == *"alias/"* ]]; then
+      echo "An error occurred (NotFoundException) when calling the DescribeKey operation: Alias not found" >&2
+      exit 254
+    fi
+    printf '%s\n' "${STUB_KEY_STATE:-Enabled}"
+    ;;
+  "cognito-idp describe-user-pool")
+    printf '%s\n' "${STUB_PROTECTION:-INACTIVE}"
+    ;;
+  "resourcegroupstaggingapi get-resources")
+    if [[ "$*" == *"us-west-2"* ]]; then
+      printf '%s\n' "${STUB_TAG_KEY_WEST:-}"
+    else
+      printf '%s\n' "${STUB_TAG_KEY_EAST:-}"
+    fi
     ;;
   "kms schedule-key-deletion")
     exit 0
@@ -296,30 +320,83 @@ else
   pass "api step never queries api-key or passes ApiKeyValue"
 fi
 
-# 4. destroy.sh --steps 3 deletes API stacks first, lifts DeletionProtection, deletes replica Cognito before primary, schedules KMS deletion
+# 4. destroy.sh --steps 3: api stacks, protection lifted by stack update, replica attachment, replica stack, primary stack, keys
+destroy3() { bash "${REPO_ROOT}/scripts/destroy.sh" --steps 3 --confirm destroy-aws-multi-region-aurora-failover-active-passive --confirm-deletion-protection disable-deletion-protection 2>&1; }
+line_of() { grep -n -- "$1" "${work}/calls.log" | head -n 1 | cut -d: -f1; }
 reset_stub
-out="$(bash "${REPO_ROOT}/scripts/destroy.sh" --steps 3 --confirm destroy-aws-multi-region-aurora-failover-active-passive --confirm-deletion-protection disable-deletion-protection 2>&1)"
+out="$(destroy3)"
 calls="$(cat "${work}/calls.log")"
-expect_has "${calls}" "cognito-idp update-user-pool --region us-east-2 --user-pool-id us-east-2_StubPool123 --deletion-protection INACTIVE" \
-  "destroy lifts DeletionProtection on primary Cognito User Pool"
-expect_has "${calls}" "ReplicaAttachmentStatus=INACTIVE" \
-  "destroy sets Cognito replica regional attachment to INACTIVE"
-expect_has "${calls}" "cloudformation delete-stack --region us-west-2 --stack-name stk-uswest2-drdemo-cognito-prod" \
-  "destroy deletes replica Cognito stack in us-west-2"
-expect_has "${calls}" "cloudformation delete-stack --region us-east-2 --stack-name stk-useast2-drdemo-cognito-prod" \
-  "destroy deletes primary Cognito stack in us-east-2"
-expect_has "${calls}" "kms schedule-key-deletion --region us-west-2" \
-  "destroy schedules replica KMS key deletion with 7-day window"
-expect_has "${calls}" "kms schedule-key-deletion --region us-east-2" \
-  "destroy schedules primary KMS key deletion with 7-day window"
-
-del_api_line="$(grep -n "delete-stack.*drdemo-api-prod" "${work}/calls.log" | tail -n 1 | cut -d: -f1)"
-del_cog_west="$(grep -n "delete-stack --region us-west-2 --stack-name stk-uswest2-drdemo-cognito-prod" "${work}/calls.log" | head -n 1 | cut -d: -f1)"
-del_cog_east="$(grep -n "delete-stack --region us-east-2 --stack-name stk-useast2-drdemo-cognito-prod" "${work}/calls.log" | head -n 1 | cut -d: -f1)"
-if [[ -n "${del_api_line}" && -n "${del_cog_west}" && -n "${del_cog_east}" ]] && ((del_api_line < del_cog_west && del_cog_west < del_cog_east)); then
-  pass "destroy order: api stacks -> us-west-2 cognito replica stack -> us-east-2 cognito primary stack"
+if grep -q "cognito-idp update-user-pool" <<<"${calls}"; then
+  fail "destroy must not call cognito-idp update-user-pool (it overwrites the KMS key configuration)"
 else
-  fail "destroy order wrong (api=${del_api_line:-none}, cog_west=${del_cog_west:-none}, cog_east=${del_cog_east:-none})"
+  pass "destroy never calls cognito-idp update-user-pool"
+fi
+expect_has "${calls}" "cloudformation deploy --region us-east-2 --stack-name stk-useast2-drdemo-cognito-prod" \
+  "destroy updates the primary Cognito stack through CloudFormation"
+expect_has "${calls}" "UserPoolDeletionProtection=INACTIVE" "destroy sets UserPoolDeletionProtection=INACTIVE on the stack"
+expect_has "${calls}" "EnvType=prod" "destroy keeps the current stack parameters"
+expect_has "${calls}" "ReplicaAttachmentStatus=INACTIVE" "destroy sets Cognito replica regional attachment to INACTIVE"
+expect_has "${calls}" "cloudformation delete-stack --region us-west-2 --stack-name stk-uswest2-drdemo-cognito-prod" "destroy deletes replica Cognito stack in us-west-2"
+expect_has "${calls}" "cloudformation delete-stack --region us-east-2 --stack-name stk-useast2-drdemo-cognito-prod" "destroy deletes primary Cognito stack in us-east-2"
+expect_has "${calls}" "kms schedule-key-deletion --region us-west-2" "destroy schedules replica KMS key deletion"
+expect_has "${calls}" "kms schedule-key-deletion --region us-east-2" "destroy schedules primary KMS key deletion"
+expect_has "${calls}" "--pending-window-in-days 7" "destroy uses the 7-day minimum window"
+
+del_api="$(grep -n "delete-stack.*drdemo-api-prod" "${work}/calls.log" | tail -n 1 | cut -d: -f1)"
+upd_east="$(line_of "deploy --region us-east-2 --stack-name stk-useast2-drdemo-cognito-prod")"
+upd_west="$(line_of "deploy --region us-west-2 --stack-name stk-uswest2-drdemo-cognito-prod")"
+del_west="$(line_of "delete-stack --region us-west-2 --stack-name stk-uswest2-drdemo-cognito-prod")"
+del_east="$(line_of "delete-stack --region us-east-2 --stack-name stk-useast2-drdemo-cognito-prod")"
+key_west="$(line_of "schedule-key-deletion --region us-west-2")"
+key_east="$(line_of "schedule-key-deletion --region us-east-2")"
+if [[ -n "${del_api}" && -n "${upd_east}" && -n "${upd_west}" && -n "${del_west}" && -n "${del_east}" && -n "${key_west}" && -n "${key_east}" ]] &&
+  ((del_api < upd_east && upd_east < upd_west && upd_west < del_west && del_west < del_east && del_east < key_west && key_west < key_east)); then
+  pass "destroy order: api -> primary stack update (protection off) -> replica attachment INACTIVE -> delete replica stack -> delete primary stack -> schedule replica key -> schedule primary key"
+else
+  fail "destroy cognito order wrong (api=${del_api:-} upd_east=${upd_east:-} upd_west=${upd_west:-} del_west=${del_west:-} del_east=${del_east:-} key_west=${key_west:-} key_east=${key_east:-})"
+fi
+
+# 4b. rerun with both cognito stacks already gone: the retained keys are found by tag and still scheduled, nothing updated
+reset_stub
+out="$(STUB_GONE='cognito' STUB_TAG_KEY_WEST='arn:aws:kms:us-west-2:123456789012:key/aaaaaaaa-2222-3333-4444-555555555555' \
+  STUB_TAG_KEY_EAST='arn:aws:kms:us-east-2:123456789012:key/bbbbbbbb-2222-3333-4444-555555555555' destroy3)"
+calls="$(cat "${work}/calls.log")"
+if grep -q "cloudformation deploy .*cognito" <<<"${calls}"; then
+  fail "rerun with the stacks gone must not update them"
+else
+  pass "rerun with the stacks gone updates nothing"
+fi
+expect_has "${calls}" "schedule-key-deletion --region us-west-2 --key-id arn:aws:kms:us-west-2:123456789012:key/aaaaaaaa" "rerun: replica key found by tag and scheduled"
+expect_has "${calls}" "schedule-key-deletion --region us-east-2 --key-id arn:aws:kms:us-east-2:123456789012:key/bbbbbbbb" "rerun: primary key found by tag and scheduled"
+
+# 4c. replica stack gone and primary stack DELETE_FAILED: the failed stack is not updated, it is deleted again
+reset_stub
+out="$(STUB_GONE='uswest2-drdemo-cognito' STUB_FAILED='useast2-drdemo-cognito' destroy3)"
+calls="$(cat "${work}/calls.log")"
+if grep -q "cloudformation deploy .*cognito" <<<"${calls}"; then
+  fail "a DELETE_FAILED primary stack must not be updated"
+else
+  pass "DELETE_FAILED primary stack is not updated"
+fi
+expect_has "${calls}" "cloudformation delete-stack --region us-east-2 --stack-name stk-useast2-drdemo-cognito-prod" "DELETE_FAILED primary stack is deleted again"
+
+# 4c2. same partial state but the pool protection is still ACTIVE: stop with the manual recovery, never loop
+reset_stub
+if out="$(STUB_GONE='uswest2-drdemo-cognito' STUB_FAILED='useast2-drdemo-cognito' STUB_PROTECTION=ACTIVE destroy3)"; then
+  fail "DELETE_FAILED primary stack with protection ACTIVE must stop the destroy"
+else
+  pass "DELETE_FAILED primary stack with protection ACTIVE stops the destroy"
+fi
+expect_has "${out}" "update-user-pool" "the stop message gives the manual recovery command"
+if grep -q "delete-stack.*cognito" "${work}/calls.log"; then fail "no delete must be retried when it cannot succeed"; else pass "no delete is retried when the pool is still protected"; fi
+
+# 4d. a key already pending deletion is not scheduled again
+reset_stub
+out="$(STUB_KEY_STATE=PendingReplicaDeletion destroy3)"
+if grep -q "schedule-key-deletion" "${work}/calls.log"; then
+  fail "a key already pending deletion must not be scheduled again"
+else
+  pass "keys already pending deletion are left alone"
 fi
 
 # 5. Local workflow runners (--help and --dry-run)

@@ -191,6 +191,8 @@ jobs:
           bash scripts/publish-dashboard.sh --dry-run > /dev/null
           bash scripts/publish-bank.sh --dry-run > /dev/null
           bash scripts/destroy.sh --dry-run > /dev/null
+          bash scripts/destroy.sh --dry-run --keep-final-snapshots > /dev/null
+          bash scripts/destroy-bootstrap.sh --dry-run > /dev/null
           for script in scripts/dr/*.sh; do
             echo "dry-run of ${script}"
             bash "${script}" --dry-run > /dev/null
@@ -201,6 +203,8 @@ jobs:
         run: bash scripts/tests/test-publish.sh
       - name: Cognito deployment & teardown scripts (stub aws and sam on the PATH, no AWS call)
         run: bash scripts/tests/test-deploy-cognito.sh
+      - name: Teardown (final snapshots, leftover check, destroy-bootstrap; stub aws on the PATH, no AWS call)
+        run: bash scripts/tests/test-destroy.sh
       - name: lag gate of the planned switchover (stub aws on the PATH, no AWS call)
         run: bash scripts/tests/test-lag-gate.sh
       - name: run_parallel (jobs at the same time, labelled output, failures reported)

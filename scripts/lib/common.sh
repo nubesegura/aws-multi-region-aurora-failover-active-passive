@@ -271,6 +271,34 @@ cfn_deploy() {
   aws_write "${args[@]}"
 }
 
+# delete_stack REGION STACK ; waits for completion; never retries or forces. Re-issues the delete of a DELETE_FAILED stack
+# (that is the rerun after the cause was fixed). EXEC_ROLE_ARN (optional) is the CloudFormation execution role.
+delete_stack() {
+  local region="$1" stack="$2" status
+  local -a args=(cloudformation delete-stack --region "${region}" --stack-name "${stack}")
+  [[ -z "${EXEC_ROLE_ARN:-}" ]] || args+=(--role-arn "${EXEC_ROLE_ARN}")
+  if is_dry_run; then
+    aws_write "${args[@]}"
+    log "[dry-run] aws cloudformation wait stack-delete-complete --region ${region} --stack-name ${stack}"
+    return 0
+  fi
+  status="$(stack_status "${region}" "${stack}")"
+  if [[ -z "${status}" ]]; then
+    log "stack ${stack} not found in ${region}: nothing to delete"
+    return 0
+  fi
+  if [[ "${status}" != "DELETE_IN_PROGRESS" ]]; then
+    aws_write "${args[@]}"
+  fi
+  log "waiting for ${stack} to be deleted (can take several minutes)"
+  if ! aws cloudformation wait stack-delete-complete --region "${region}" --stack-name "${stack}" 2>/dev/null; then
+    warn "stack ${stack} did not delete. Failed resources:"
+    aws cloudformation describe-stack-events --region "${region}" --stack-name "${stack}"       --query "StackEvents[?ResourceStatus=='DELETE_FAILED'].[LogicalResourceId,ResourceStatusReason]" --output text 2>&1 | sanitize >&2 || true
+    die "fix the cause and run the script again (it does not retry or force deletions)"
+  fi
+  log "stack ${stack} deleted"
+}
+
 # run_parallel LABEL FUNCTION ARG [LABEL FUNCTION ARG ...]
 # Runs every "FUNCTION ARG" at the same time, each in its own subshell (a die stops only that job), with every line of
 # its output prefixed by "[LABEL] ". Waits for all of them and stops with the list of failed jobs; nothing is retried.

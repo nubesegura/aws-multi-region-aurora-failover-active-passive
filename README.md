@@ -146,9 +146,10 @@ Notes:
   `scripts/deploy.sh` looks it up by that name and passes its output `CfnExecRoleArn` to CloudFormation. If your global region is not
   `us-east-1`, change the region and the name.
 - `ExistingOidcProviderArn` is required when `CreateDeployRole=true`; the provider comes from the account baseline.
-- The deploy and destroy workflows never touch this stack. The dedicated deploy role it creates (`iamr-useast1-drdemo-deploy-prod`) is not
+- The deploy and destroy workflows never touch this stack; it is deleted with `scripts/destroy-bootstrap.sh` (see [Destroy everything](#destroy-everything)). The dedicated deploy role it creates (`iamr-useast1-drdemo-deploy-prod`) is not
   used: its GitHub trust uses the old subject format, and the workflows assume the organization role instead
   ([ADR 0016](docs/adr/0016-organization-github-role-and-account-baseline.md)).
+- The teardown needs permissions that older versions of `templates/bootstrap.yaml` did not grant (second managed policy `iamp-<region>-drdemo-destroy-prod`: final snapshot deletion, scheduling of the retained Cognito keys, `tag:GetResources` in the three regions, read-only existence checks). **On a reinstall, apply the current `bootstrap.yaml` by hand again (change set, owner credentials) before running the destroy.**
 - Optional parameter `PermissionsBoundaryArn=<policy arn>` applies a permissions boundary to every role.
 - The template is about 48.5 KB, under the 51,200 byte inline limit of `aws cloudformation deploy`. Adding resources to
   `templates/bootstrap.yaml` may need `--s3-bucket`. The workflow-managed bootstrap stacks of the two data regions (artifact bucket only)
@@ -245,14 +246,19 @@ Full breakdown and recommended budget alerts: [docs/cost-and-cleanup.md](docs/co
 ## Destroy everything
 
 1. *Actions > destroy > Run workflow*. Type `destroy-aws-multi-region-aurora-failover-active-passive` in `confirm` and `disable-deletion-protection` in
-   `confirm_deletion_protection`. Equivalent locally: `bash scripts/destroy.sh` (add `--dry-run` first to see the plan).
-2. The order is: deletion protection off (confirmed), dns, api stacks, Cognito stacks (replica first), detach every global cluster member using the
-   **live** roles, database stacks (final snapshots) and then the network stacks, edge (both buckets emptied with all versions), artifact
-   buckets and the bootstrap stacks of the two data regions, then a list of leftovers.
-3. **Delete by hand afterwards** (details and commands in [docs/cost-and-cleanup.md](docs/cost-and-cleanup.md)):
-   - the global bootstrap stack `stk-useast1-drdemo-bootstrap-prod`, with owner credentials (the workflows never touch it);
+   `confirm_deletion_protection`. The boolean input `keep_final_snapshots` (default off) keeps the final Aurora cluster snapshots; by default they are
+   deleted. Equivalent locally: `bash scripts/destroy.sh` (add `--dry-run` first to see the plan; `--keep-final-snapshots` keeps the snapshots).
+2. The order is: deletion protection off (confirmed), dns, api stacks, Cognito stacks (pool deletion protection lifted by a stack update, replica
+   first, then both retained KMS keys scheduled for deletion with the 7-day minimum window), detach every global cluster member using the
+   **live** roles, database stacks (final snapshots, deleted afterwards) and then the network stacks, edge (both buckets emptied with all versions),
+   artifact buckets and the bootstrap stacks of the two data regions, then a **leftover check**: everything tagged
+   `repo-name=aws-multi-region-aurora-failover-active-passive` must be gone, except KMS keys pending deletion and the global bootstrap stack. Anything else
+   fails the run and is listed.
+3. **Then delete the global bootstrap stack locally** with the owner's credentials (the workflow runs under that stack's role and cannot delete it):
+   `AWS_PROFILE=<owner profile> bash scripts/destroy-bootstrap.sh` (add `--dry-run` first). It asks for a typed phrase, empties the global artifact
+   bucket, deletes `stk-useast1-drdemo-bootstrap-prod` and repeats the leftover check, which this time expects nothing.
+4. **Delete by hand afterwards** (details and commands in [docs/cost-and-cleanup.md](docs/cost-and-cleanup.md)):
    - the SSM parameter `/drdemo/prod/api-key` if it still exists from the baseline deployment (nothing uses it any more);
-   - final cluster snapshots of both regions;
    - ACM validation CNAME records in your hosted zone, and any CloudWatch log groups still listed;
    - any Aurora cluster you created by hand during the unplanned-failover rebuild;
    - the GitHub Environment variables and secrets, and your budget alerts, if the demo is over.
@@ -332,7 +338,7 @@ concurrency in the template ([ADR 0012](docs/adr/0012-no-lambda-reserved-concurr
 - For live demos, `demo-1-outage`, `demo-2-failover` and `demo-3-failback` run the same steps with no inputs (see the runbook).
 - `deploy`, `destroy`, `simulate-outage`, `failover` and the three `demo-*` workflows share one concurrency group; GitHub keeps one pending run per group, so check the run
   list after dispatching (a pending run can silently replace another).
-- The global bootstrap stack `stk-useast1-drdemo-bootstrap-prod` is created and deleted by hand; the workflows never touch it.
+- The global bootstrap stack `stk-useast1-drdemo-bootstrap-prod` is created by hand and deleted with `scripts/destroy-bootstrap.sh` (local, owner credentials); the workflows never touch it.
 - The API Gateway `OPTIONS` methods (CORS preflight), `GET /health` and the gateway's own error responses need no token; the gateway errors and preflight answer
   `Access-Control-Allow-Origin: *`; the functions echo only the two site origins.
 - The scripts fix the environment to `prod`; the templates also accept `dev` ([ADR 0011](docs/adr/0011-single-environment-trunk-on-main.md)).
@@ -347,7 +353,7 @@ samconfig.toml        sam build and deploy settings for the api template (and sa
 src/backend/          hexagonal Python package, Lambda handlers, tests
 src/bank/             online banking app (static, no build step)
 src/dashboard/        read-only monitoring dashboard (static, no build step)
-scripts/              deploy.sh, destroy.sh, init-schema.sh, publish-*.sh, dr/ (drill), lib/, sql/, tests/
+scripts/              deploy.sh, destroy.sh, destroy-bootstrap.sh, init-schema.sh, publish-*.sh, dr/ (drill), lib/, sql/, tests/
 postman/              collection and environment
 .github/workflows-local/  local runners of the workflows; provision-users/ creates the demo users
 docs/ docs-es/        product documentation (English first; Spanish runbook copy)

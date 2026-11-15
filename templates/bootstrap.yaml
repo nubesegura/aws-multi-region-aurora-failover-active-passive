@@ -383,7 +383,6 @@ Resources:
             Effect: Allow
             Action:
               - rds:DescribeDBClusterSnapshots
-              - tag:GetResources
               - kms:DescribeKey
               - secretsmanager:ListSecrets
               - logs:DescribeLogGroups
@@ -402,9 +401,6 @@ Resources:
             Action:
               - ssm:GetParameter
               - ssm:GetParameters
-              - cognito-idp:UpdateUserPool
-              - cognito-idp:UpdateUserPoolReplica
-              - cognito-idp:ListUserPoolReplicas
               - cognito-idp:DescribeUserPool
             Resource:
               - !Sub "arn:${AWS::Partition}:ssm:*:${AWS::AccountId}:parameter/drdemo/${EnvType}/cognito/*"
@@ -414,6 +410,111 @@ Resources:
                 aws:RequestedRegion:
                   - !Ref AwsRegionPrimary
                   - !Ref AwsRegionSecondary
+
+  # Second managed policy of the deploy role (DeployPolicy is close to the 6,144 character limit of a managed policy):
+  # what scripts/destroy.sh needs beyond the stack calls: final snapshot deletion, scheduling of the two retained Cognito
+  # KMS keys, and the read-only leftover check (scripts/lib/leftovers.sh). Nothing here creates or changes a resource.
+  DeployDestroyPolicy:
+    Type: AWS::IAM::ManagedPolicy
+    Condition: CreateRoles
+    Properties:
+      ManagedPolicyName: !Join
+        - "-"
+        - - iamp
+          - !Join ["", !Split ["-", !Ref "AWS::Region"]]
+          - drdemo
+          - destroy
+          - !Ref EnvType
+      Description: Teardown permissions of the GitHub Actions deploy role (final snapshots, retained KMS keys, leftover check)
+      Roles:
+        - !Ref DeployRole
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: DestroyFinalClusterSnapshots
+            Effect: Allow
+            Action: rds:DeleteDBClusterSnapshot
+            Resource: !Sub "arn:${AWS::Partition}:rds:*:${AWS::AccountId}:cluster-snapshot:stk-*-drdemo-database-${EnvType}-*"
+            Condition:
+              StringEquals:
+                aws:RequestedRegion:
+                  - !Ref AwsRegionPrimary
+                  - !Ref AwsRegionSecondary
+          # The two Cognito keys are retained by their stack and scheduled by the destroy; only keys of this project.
+          - Sid: DestroyScheduleRetainedKeys
+            Effect: Allow
+            Action: kms:ScheduleKeyDeletion
+            Resource: !Sub "arn:${AWS::Partition}:kms:*:${AWS::AccountId}:key/*"
+            Condition:
+              StringEquals:
+                aws:ResourceTag/repo-name: aws-multi-region-aurora-failover-active-passive
+                aws:RequestedRegion:
+                  - !Ref AwsRegionPrimary
+                  - !Ref AwsRegionSecondary
+          # Wildcard resource: the tagging API has no resource-level permissions. The global region is included.
+          - Sid: LeftoverTaggedResources
+            Effect: Allow
+            Action: tag:GetResources
+            Resource: "*"
+            Condition:
+              StringEquals:
+                aws:RequestedRegion:
+                  - !Ref AwsRegionPrimary
+                  - !Ref AwsRegionSecondary
+                  - !Ref AwsRegionGlobal
+          # Wildcard resource: these Describe calls have no resource-level permissions (existence checks of the leftover check).
+          - Sid: LeftoverExistenceDescribe
+            Effect: Allow
+            Action:
+              - rds:DescribeDBSubnetGroups
+              - rds:DescribeDBClusterParameterGroups
+              - cloudwatch:DescribeAlarms
+              - ec2:DescribeVpcs
+              - ec2:DescribeSubnets
+              - ec2:DescribeSecurityGroups
+              - ec2:DescribeRouteTables
+            Resource: "*"
+            Condition:
+              StringEquals:
+                aws:RequestedRegion:
+                  - !Ref AwsRegionPrimary
+                  - !Ref AwsRegionSecondary
+          - Sid: LeftoverExistenceRegional
+            Effect: Allow
+            Action:
+              - acm:DescribeCertificate
+              - sns:GetTopicAttributes
+              - secretsmanager:DescribeSecret
+              - ssm:GetParameter
+              - apigateway:GET
+            Resource:
+              - !Sub "arn:${AWS::Partition}:acm:*:${AWS::AccountId}:certificate/*"
+              - !Sub "arn:${AWS::Partition}:sns:*:${AWS::AccountId}:*"
+              - !Sub "arn:${AWS::Partition}:secretsmanager:*:${AWS::AccountId}:secret:sm-*-drdemo-*"
+              - !Sub "arn:${AWS::Partition}:ssm:*:${AWS::AccountId}:parameter/drdemo/*"
+              - !Sub "arn:${AWS::Partition}:apigateway:*::/restapis/*"
+            Condition:
+              StringEquals:
+                aws:RequestedRegion:
+                  - !Ref AwsRegionPrimary
+                  - !Ref AwsRegionSecondary
+          # s3:ListBucket is what head-bucket needs; limited to the project bucket names.
+          - Sid: LeftoverExistenceBuckets
+            Effect: Allow
+            Action: s3:ListBucket
+            Resource: !Sub "arn:${AWS::Partition}:s3:::bckt-*-drdemo-*-${AWS::AccountId}-${EnvType}"
+          - Sid: LeftoverExistenceCloudFront
+            Effect: Allow
+            Action: cloudfront:GetDistribution
+            Resource: !Sub "arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/*"
+          - Sid: LeftoverExistenceIam
+            Effect: Allow
+            Action:
+              - iam:GetRole
+              - iam:GetPolicy
+            Resource:
+              - !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/iamr-*-drdemo-*-${EnvType}"
+              - !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/iamp-*-drdemo-*-${EnvType}"
 
   # ---------------------------------------------------------------------------------------------
   # CloudFormation execution role: creates the stacks' resources. Trusted only by CloudFormation.

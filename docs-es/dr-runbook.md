@@ -212,7 +212,7 @@ writer y solo entonces los pesos), lanzado por una persona. Una versión guiada 
   se lee en una conexión nueva ([ADR 0013](../docs/adr/0013-connection-discard-and-single-retry.md)); la primera solicitud
   tras una promoción puede ser algo más lenta, pero no debería informar un rol desactualizado.
 - Notas de despliegue que importan durante un simulacro: los workflows de deploy y destroy nunca tocan el stack bootstrap global (se aplica
-  a mano con un change set, [ADR 0016](../docs/adr/0016-organization-github-role-and-account-baseline.md)); `templates/bootstrap.yaml` está
+  a mano con un change set y se elimina con el script local `scripts/destroy-bootstrap.sh`, [ADR 0016](../docs/adr/0016-organization-github-role-and-account-baseline.md)); `templates/bootstrap.yaml` está
   por debajo del límite de 51.200 bytes en línea de CloudFormation, y `scripts/deploy.sh` envía por el bucket de artefactos de su región
   cualquier plantilla más grande.
 

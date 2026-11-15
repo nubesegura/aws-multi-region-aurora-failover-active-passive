@@ -65,8 +65,14 @@ The tag must be activated as a cost allocation tag in the Billing console before
 ## Destroy everything
 
 Destroying is irreversible: the databases and their data are deleted. A final cluster snapshot is taken for each cluster
-(`DeletionPolicy: Snapshot`), but its encryption key is itself scheduled for deletion after 30 days, so the snapshots are
-usable for 30 days at most.
+(`DeletionPolicy: Snapshot`) and, by default, **deleted again** once the database stacks are gone, so that nothing tagged for the project is
+left (`DeletionPolicy` cannot be driven by a parameter of this template, so this is done by the script). To keep them, run the workflow with
+`keep_final_snapshots` on (or `scripts/destroy.sh --keep-final-snapshots`): their encryption key is itself scheduled for deletion after
+30 days, so they are usable for 30 days at most, and the leftover check reports them as kept on purpose.
+
+The goal is that, after the destroy workflow **plus** one local command (`scripts/destroy-bootstrap.sh`), nothing tagged
+`repo-name=aws-multi-region-aurora-failover-active-passive` remains, except KMS keys in `PendingDeletion` / `PendingReplicaDeletion` (the 7-day minimum window
+cannot be shortened; they disappear by themselves).
 
 ### With the workflow
 
@@ -76,7 +82,15 @@ usable for 30 days at most.
    `drdemo-prod-infrastructure` with deploy, simulate-outage and failover.
 2. Type `destroy-aws-multi-region-aurora-failover-active-passive` in `confirm` and `disable-deletion-protection` in `confirm_deletion_protection`.
 3. The workflow runs `scripts/destroy.sh` in three groups with a fresh OIDC login before each (the role session lasts one hour):
-   `--steps 1-3`, `--steps 4-6` (databases, networks and edge at the same time), `--steps 7-8`.
+   `--steps 1-3`, `--steps 4-6` (databases, networks and edge at the same time), `--steps 7-8`. The workflow input `keep_final_snapshots`
+   (default off) is passed to every group as `--keep-final-snapshots`.
+4. The run ends with the leftover check (step 8): it fails, listing them, if anything tagged for the project still exists apart from KMS keys
+   pending deletion and the global bootstrap stack.
+5. Then, locally, with the owner's credentials: `AWS_PROFILE=<owner profile> bash scripts/destroy-bootstrap.sh` (see below).
+
+Before the first destroy of an installation made with an older bootstrap stack, update the global bootstrap stack by hand (change set, owner credentials) so the deploy role gets the teardown permissions (`DeployDestroyPolicy`).
+
+If a previous run left the primary Cognito stack in `DELETE_FAILED` with the user pool still protected, the script stops and prints the manual recovery (a full `update-user-pool` with the KMS key configuration, then rerun); other stuck states (`ROLLBACK_COMPLETE`, `UPDATE_ROLLBACK_FAILED`) need a read-only investigation of the stack events first.
 
 ### From a workstation
 
@@ -87,7 +101,8 @@ bash scripts/destroy.sh               # asks you to type both phrases
 ```
 
 Options: `--confirm destroy-aws-multi-region-aurora-failover-active-passive`, `--confirm-deletion-protection disable-deletion-protection` (to pass the phrases
-as flags), `--steps 1-8` (or `1-3`, `4-6`, `7-8`, `4`), `--eni-wait-seconds N` (pause before the database stacks, default 180).
+as flags), `--steps 1-8` (or `1-3`, `4-6`, `7-8`, `4`), `--eni-wait-seconds N` (pause before the database stacks, default 180),
+`--keep-final-snapshots` (keep the final snapshots; give it to every group).
 
 ### Order
 
@@ -96,12 +111,12 @@ as flags), `--steps 1-8` (or `1-3`, `4-6`, `7-8`, `4`), `--eni-wait-seconds N` (
 | 0 | You type `destroy-aws-multi-region-aurora-failover-active-passive` |
 | 1 | You type `disable-deletion-protection`; deletion protection is switched off on both clusters and on the global cluster (`DeletionProtection` in `parameters/prod.json` is `true` and keeps it on, so nothing else can delete them by accident; the primary Cognito user pool has its own deletion protection, lifted in step 3) |
 | 2 | dns stack deleted (the weighted records go away) |
-| 3 | api stacks deleted in both regions, then the Cognito stacks: pool deletion protection lifted, replica attachment set `INACTIVE`, the replica-region stack deleted before the primary one, remaining Cognito KMS keys scheduled for deletion (7-day minimum window) |
+| 3 | api stacks deleted in both regions, then the Cognito stacks: the primary stack is **updated through CloudFormation** with `UserPoolDeletionProtection=INACTIVE` (a direct `update-user-pool` call would overwrite the KMS key configuration and fail), replica attachment set `INACTIVE`, the replica-region stack deleted before the primary one (Cognito needs the replica-region key enabled to remove the pool replica, so both keys carry `DeletionPolicy: Retain`), then both Cognito KMS keys scheduled for deletion by the script (7-day minimum window, replica first). A rerun finds the keys again by alias and tags |
 | 4 | The **live** writer is read with `describe-global-clusters` (roles may have swapped during drills); every member of the global cluster is detached, non-writers first, the writer last |
-| 5 | Database stacks deleted, the former secondary first; each cluster takes a final snapshot. Then the network stacks of both data regions (VPC, subnets, route tables). Lambda network interfaces can delay the VPC deletion for some minutes: the script pauses (`--eni-wait-seconds`) and you can run it again |
+| 5 | Database stacks deleted, the former secondary first; each cluster takes a final snapshot, which is deleted once the stack is gone (unless `--keep-final-snapshots`). Then the network stacks of both data regions (VPC, subnets, route tables). Lambda network interfaces can delay the VPC deletion for some minutes: the script pauses (`--eni-wait-seconds`) and you can run it again |
 | 6 | The dashboard and banking buckets are emptied including every version and delete marker, then the edge stack deleted |
 | 7 | Artifact buckets emptied (all versions), bootstrap stacks of the two data regions deleted |
-| 8 | Leftovers listed, with the commands to delete them |
+| 8 | Leftover check: everything tagged `repo-name=<project>` in the three regions (Resource Groups Tagging API) must be gone; KMS keys pending deletion and the global bootstrap stack are expected, stale index entries of deleted resources are ignored; anything else is listed and the script exits non-zero. Log groups, the RDS master secret and ACM records are also listed, with the commands to delete them |
 
 The script is safe to repeat (missing stacks are skipped). A stack that fails to delete is reported with its failed
 resources and the script stops; it never retries or forces a deletion.
@@ -110,12 +125,12 @@ resources and the script stops; it never retries or forces a deletion.
 
 | Item | Why it remains | How |
 |---|---|---|
-| Stack `stk-useast1-drdemo-bootstrap-prod` (CloudFormation execution role and policies, the unused dedicated deploy role, global artifact bucket) | It is applied by hand and the workflows never touch it. Its bucket is already empty | Owner credentials: `aws cloudformation delete-stack --region us-east-1 --stack-name stk-useast1-drdemo-bootstrap-prod` |
+| Stack `stk-useast1-drdemo-bootstrap-prod` (CloudFormation execution role and policies, the unused dedicated deploy role, global artifact bucket) | It is applied by hand and the workflow runs under its role, so it cannot delete it. Its bucket is already empty | Locally, with the owner's credentials: `AWS_PROFILE=<owner profile> bash scripts/destroy-bootstrap.sh` (typed phrase `delete-bootstrap-aws-multi-region-aurora-failover-active-passive`, `--dry-run` first). It refuses while other stacks of the demo exist, empties the bucket, deletes the stack and runs the leftover check expecting nothing |
 | SSM SecureString `/drdemo/prod/api-key` (`us-east-1`), **only if it still exists from the baseline deployment** | Created by the removed `scripts/init-api-key.sh` during spec 001, not by a stack; nothing uses it any more | `aws ssm delete-parameter --region us-east-1 --name /drdemo/prod/api-key` (owner credentials) |
 | Demo users `bank-operator` and `dashboard-viewer` | Live inside the Cognito pool and go with it | Nothing |
 | Account baseline stacks `stk-<region code>-baseline-iam-prod` (OIDC provider, API Gateway log role) | Account-wide resources of another repository (`nubesegura-accounts-baseline`); not part of this project | Nothing |
-| Final cluster snapshots (both regions) | `DeletionPolicy: Snapshot`; a few cents per month | The script prints `aws rds delete-db-cluster-snapshot --region <region> --db-cluster-snapshot-identifier <id>` for each |
-| KMS keys pending deletion | 30-day deletion window for the database keys (the snapshots need them until then); the Cognito keys use the 7-day minimum | Nothing, or cancel with `aws kms cancel-key-deletion --region <region> --key-id <id>` if you still need a snapshot |
+| Final cluster snapshots (both regions) | Deleted by step 5 by default. Only with `--keep-final-snapshots` / `keep_final_snapshots`: a few cents per month | Step 8 prints `aws rds delete-db-cluster-snapshot --region <region> --db-cluster-snapshot-identifier <id>` for each kept snapshot |
+| KMS keys pending deletion | 30-day deletion window for the database keys; the Cognito keys use the 7-day minimum (`PendingDeletion`, or `PendingReplicaDeletion` for the primary multi-Region key until its replica is deleted). The leftover check reports them as expected | Nothing, or cancel with `aws kms cancel-key-deletion --region <region> --key-id <id>` if you still need a snapshot |
 | Master secret `sm-useast2-drdemo-master-prod-<suffix>` | Removed with the database stack; a deleted secret keeps its name reserved during its recovery window (the suffix avoids a clash on redeploy) | Listed by step 8; wait for the window or delete it with `aws secretsmanager delete-secret` if you want it gone sooner |
 | CloudWatch log groups | Groups that CloudFormation did not remove keep their retention | Step 8 prints `aws logs delete-log-group --region <region> --log-group-name '<name>'` (check the prefix first, some are shared) |
 | ACM DNS validation CNAME records in your hosted zone | CloudFormation does not remove them | Step 8 lists their names (needs `HOSTED_ZONE_ID`); delete them with your own credentials once the certificates are gone |
@@ -136,7 +151,8 @@ aws rds describe-db-clusters --region us-west-2 --query 'DBClusters[].DBClusterI
 aws rds describe-global-clusters --region us-east-2 --query 'GlobalClusters[].GlobalClusterIdentifier'
 ```
 
-Only the global bootstrap stack should remain until you delete it by hand. Then watch the "after destroy" budget for a
+The leftover check of step 8 does this for you with the tags; only the global bootstrap stack should remain until you run
+`scripts/destroy-bootstrap.sh`, whose final check expects nothing but KMS keys pending deletion. Then watch the "after destroy" budget for a
 few days: billing data lags by 8 to 24 hours.
 
 The destroy procedure has not been run against the deployed account yet (spec task A4.8 is open). Treat the list above as a checklist to

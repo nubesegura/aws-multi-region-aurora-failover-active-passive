@@ -8,15 +8,17 @@
 # Teardown order enforced by scripts/destroy.sh (requirement 1.9):
 #   1. Disable deletion protection on Aurora clusters and global cluster.
 #   2. Delete Route 53 DNS stack.
-#   3. Delete regional API stacks before Cognito stacks, then lift Cognito User Pool deletion protection,
+#   3. Delete regional API stacks before Cognito stacks, then lift Cognito User Pool deletion protection (stack update),
 #      deactivate and delete the replica Cognito stack in us-west-2, delete the primary Cognito stack in us-east-2,
-#      and schedule KMS keys for deletion with a 7-day waiting period.
-#   4-6. Detach global cluster members; delete database, network, and edge stacks.
-#   7-8. Empty artifact buckets, delete regional bootstrap stacks, and report any leftovers.
+#      and schedule the retained KMS keys for deletion with a 7-day waiting period.
+#   4-6. Detach global cluster members; delete database, network, and edge stacks; delete the final cluster snapshots
+#      (unless --keep-final-snapshots).
+#   7-8. Empty artifact buckets, delete regional bootstrap stacks, and run the leftover check (non-zero exit on leftovers).
+# The global bootstrap stack is deleted afterwards with scripts/destroy-bootstrap.sh (owner credentials).
 #
 # Usage:
 #   bash .github/workflows-local/destroy.sh [--steps <range>] [--confirm destroy-aws-multi-region-aurora-failover-active-passive] \
-#     [--confirm-deletion-protection disable-deletion-protection] [--eni-wait-seconds N] [--dry-run] [-h|--help]
+#     [--confirm-deletion-protection disable-deletion-protection] [--eni-wait-seconds N] [--keep-final-snapshots] [--dry-run] [-h|--help]
 set -euo pipefail
 
 # shellcheck source=lib/common.sh
@@ -26,6 +28,7 @@ steps_arg=""
 confirm_arg=""
 protection_arg=""
 eni_wait="180"
+keep_flag=()
 
 while (($# > 0)); do
   case "$1" in
@@ -42,6 +45,7 @@ while (($# > 0)); do
       shift
       protection_arg="${1:-}"
       ;;
+    --keep-final-snapshots) keep_flag=(--keep-final-snapshots) ;;
     --eni-wait-seconds)
       shift
       eni_wait="${1:-180}"
@@ -74,7 +78,7 @@ acquire_lock destroy
 init_run_summary destroy
 trap 'release_lock' EXIT
 
-declare -a common_flags=(--confirm "${confirm_arg}" --confirm-deletion-protection "${protection_arg}")
+declare -a common_flags=(--confirm "${confirm_arg}" --confirm-deletion-protection "${protection_arg}" ${keep_flag[@]+"${keep_flag[@]}"})
 is_dry_run && common_flags+=(--dry-run)
 
 rc=0

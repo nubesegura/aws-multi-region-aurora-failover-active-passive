@@ -82,8 +82,13 @@ Resources:
   # =============================================================================================
 
   # Customer managed KMS Multi-Region Key (Primary)
+  # Retained on purpose (DeletionPolicy and UpdateReplacePolicy): Cognito needs the replica-region key ENABLED to remove
+  # the user pool replica, so CloudFormation must never schedule these keys while the stacks are deleted in sequence.
+  # scripts/destroy.sh schedules both keys itself (replica before primary, 7-day minimum window) after both stacks are gone.
   PrimaryKmsKey:
     Type: AWS::KMS::Key
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
     Condition: IsPrimaryRegion
     Metadata:
       checkov:
@@ -270,14 +275,14 @@ Resources:
     Properties:
       RegionName: !Ref ReplicaRegion
       UserPoolId: !Ref UserPool
-      # UserPoolTagsAtCreate is create-only: any change replaces the replica pool (and its replicated users). The values
-      # below are the ones the live replica was created with and must not change; scripts/deploy.sh (cognito step)
-      # applies the current mandatory tags to the replica pool with cognito-idp tag-resource.
+      # UserPoolTagsAtCreate is create-only: any change replaces the replica pool (and its replicated users). It carries the
+      # current mandatory tags so that a new installation creates the replica correctly tagged; changing these values on
+      # an existing replica forces its replacement, so do not edit them while a replica is live.
       UserPoolTagsAtCreate:
         team-owner: nube-segura
-        project-name: aws-dr-demo
+        project-name: aws-multi-region-aurora-failover-active-passive
         app-name: dr-demo
-        repo-name: aws-dr-demo
+        repo-name: aws-multi-region-aurora-failover-active-passive
         env-type: !Ref EnvType
 
   # SSM Parameters in Primary Region (us-east-2)
@@ -346,8 +351,11 @@ Resources:
   # =============================================================================================
 
   # Customer managed KMS Replica Key in us-west-2
+  # Retained on purpose, see PrimaryKmsKey: scripts/destroy.sh schedules its deletion after the user pool replica is gone.
   ReplicaKmsKey:
     Type: AWS::KMS::ReplicaKey
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
     Condition: IsReplicaRegion
     Metadata:
       checkov:

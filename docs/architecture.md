@@ -43,7 +43,7 @@ CloudWatch Logs role and account setting of each data region come from the repos
 
 | Stack (template) | Region | Contents |
 |---|---|---|
-| `bootstrap` (global) | us-east-1, **by hand once, with a change set**; never touched by the deploy or destroy workflows | Global artifact bucket, CloudFormation execution role (`iamr-useast1-drdemo-cfnexec-prod`) and its policies, dedicated deploy role (created but not used, see ADR 0016) |
+| `bootstrap` (global) | us-east-1, **by hand once, with a change set**; never touched by the deploy or destroy workflows; deleted with the local `scripts/destroy-bootstrap.sh` | Global artifact bucket, CloudFormation execution role (`iamr-useast1-drdemo-cfnexec-prod`) and its policies, dedicated deploy role (created but not used, see ADR 0016) |
 | `bootstrap` (data) | us-east-2 and us-west-2, by the deploy workflow | Artifact bucket only |
 | `cognito` | us-east-2 (primary) and us-west-2 (replica) | Customer managed KMS Multi-Region Key (primary in us-east-2, replica in us-west-2), Cognito User Pool (primary declaring replica MRR, replica declaring regional attachment), App Clients (shared across regions, no secret, 15m tokens) |
 | `network` | us-east-2 and us-west-2 | VPC, two private subnets (one per AZ), two route tables; no internet gateway, NAT, endpoints or peering |

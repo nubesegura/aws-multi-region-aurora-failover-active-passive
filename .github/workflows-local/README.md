@@ -14,7 +14,7 @@ Local Bash and Python orchestration suite that mirrors the GitHub Actions workfl
 - `config.example.env` — Versioned configuration template with safe placeholders.
 - `prod.env` — Local, git-ignored environment configuration file loaded automatically by all local workflow scripts.
 - `deploy.sh` — Local equivalent of `.github/workflows/deploy.yml`. Orchestrates `scripts/deploy.sh` across all stacks (`bootstrap,edge,cognito,network,db-primary,db-secondary,schema,api,dns,dashboard`).
-- `destroy.sh` — Local equivalent of `.github/workflows/destroy.yml`. Orchestrates `scripts/destroy.sh` in safe teardown order (`dns`, `api`, `cognito` with deletion protection lifted and replica removed before primary, global cluster detach, `database`/`network`/`edge`, `bootstrap`, and leftover checks).
+- `destroy.sh` — Local equivalent of `.github/workflows/destroy.yml`. Orchestrates `scripts/destroy.sh` in safe teardown order (`dns`, `api`, `cognito` with deletion protection lifted by a stack update and replica removed before primary, retained KMS keys scheduled, global cluster detach, `database`/`network`/`edge`, final snapshots deleted unless `--keep-final-snapshots`, `bootstrap`, and a leftover check that fails on anything still tagged for the project). The global bootstrap stack is deleted afterwards with `scripts/destroy-bootstrap.sh`.
 - `simulate-outage.sh` — Local equivalent of `.github/workflows/simulate-outage.yml`. Runs `status`, `fence`, or `unfence` against a data region (`AWS_REGION_PRIMARY` or `AWS_REGION_SECONDARY`).
 - `failover.sh` — Local equivalent of `.github/workflows/failover.yml`. Runs planned switchover `to-secondary` (activating the Cognito replica in `us-west-2`, promoting Aurora, switching Route 53 weights, validating and checking ledger consistency) and failback `to-primary` (unfence primary, promoting Aurora back, deactivating the Cognito replica in `us-west-2`, switching Route 53 weights, validating and checking consistency).
 - `demo-1-outage.sh`, `demo-2-failover.sh`, `demo-3-failback.sh` — Parameter-free wrappers for live demos (local equivalents of the `demo-*.yml` workflows).
@@ -111,4 +111,5 @@ bash .github/workflows-local/destroy.sh --dry-run
 bash .github/workflows-local/destroy.sh \
   --confirm destroy-aws-multi-region-aurora-failover-active-passive \
   --confirm-deletion-protection disable-deletion-protection
+# add --keep-final-snapshots to keep the final Aurora cluster snapshots
 ```

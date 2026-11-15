@@ -84,9 +84,10 @@ Resource name pattern: `<acronym>-<region without dashes>-drdemo-<descriptor>-pr
 
 Mandatory tags on every taggable resource: `team-owner=nube-segura`, `project-name=aws-multi-region-aurora-failover-active-passive`, `app-name=dr-demo`,
 `repo-name=aws-multi-region-aurora-failover-active-passive`, `env-type=prod`. Data stores also carry the `sec-*` classification tags (internal, synthetic
-data, no PII). Exception: the `UserPoolTagsAtCreate` of the Cognito replica (`templates/cognito.yaml`) is create-only and keeps
-the values the replica was created with (the project's former name), because changing it replaces the replica pool; the
-cognito step of `scripts/deploy.sh` applies the current tags to the replica pool with `cognito-idp tag-resource`.
+data, no PII). The `UserPoolTagsAtCreate` of the Cognito replica (`templates/cognito.yaml`) carries the same current tags; it is create-only, so
+changing it on a live replica replaces the replica pool (do not edit it while a replica exists). The cognito step of `scripts/deploy.sh`
+still applies the current tags to the replica pool with `cognito-idp tag-resource`. Both Cognito KMS keys have `DeletionPolicy: Retain`
+(`UpdateReplacePolicy: Retain`): `scripts/destroy.sh` schedules their deletion (7 days) after the pool replica is removed.
 
 ### Backend (hexagonal)
 
@@ -363,7 +364,8 @@ value would be reverted by the next stack update. The consequences and the mitig
 | `scripts/init-schema.sh [--dry-run]` | Applies `scripts/sql/schema.sql` to the primary through the RDS Data API |
 | `scripts/publish-dashboard.sh`, `scripts/publish-bank.sh [--dry-run]` | Upload `src/dashboard/` or `src/bank/`, write `config.json` (`apiBaseUrl` from `API_DOMAIN_NAME`, and the Cognito region, pool ID, client ID and endpoint of both regions read from SSM), invalidate CloudFront |
 | `scripts/fetch-rds-ca.sh` | Downloads the RDS CA bundle into `src/backend/certs/` |
-| `scripts/destroy.sh [--dry-run] [--steps 1-8]` | Ordered removal with typed confirmations |
+| `scripts/destroy.sh [--dry-run] [--steps 1-8] [--keep-final-snapshots]` | Ordered removal with typed confirmations; deletes the final cluster snapshots unless told otherwise; ends with a leftover check (`scripts/lib/leftovers.sh`) |
+| `scripts/destroy-bootstrap.sh [--dry-run]` | Local, owner credentials: empties the global artifact bucket, deletes the global bootstrap stack, runs the leftover check expecting nothing |
 | `scripts/dr/*.sh` | The drill ([dr-runbook.md](dr-runbook.md)) |
 
 Workflows (all in `.github/workflows/`, actions pinned by commit SHA): `ci.yml` (every push and pull request, no AWS access);
