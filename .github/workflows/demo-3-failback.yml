@@ -154,7 +154,7 @@ jobs:
           echo "Helpers written."
 
       - name: AWS login (group 1)
-        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
         with:
           role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
           aws-region: ${{ vars.AWS_REGION_GLOBAL }}
@@ -180,7 +180,7 @@ jobs:
           timed "10-simulate-outage.sh --undo (primary)" bash scripts/dr/10-simulate-outage.sh --undo --region "${AWS_REGION_PRIMARY}"
 
       - name: AWS login (group 2)
-        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
         with:
           role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
           aws-region: ${{ vars.AWS_REGION_GLOBAL }}
@@ -205,7 +205,7 @@ jobs:
           timed "Deactivate Cognito replica (${AWS_REGION_SECONDARY})" cognito_replica INACTIVE
 
       - name: AWS login (group 3)
-        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
         with:
           role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
           aws-region: ${{ vars.AWS_REGION_GLOBAL }}
