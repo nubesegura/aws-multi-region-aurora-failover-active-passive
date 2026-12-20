@@ -1,6 +1,6 @@
 # ADR 0004: API key and usage plan only, no authorizer (accepted risk)
 
-- Status: **superseded by [ADR 0017](0017-cognito-multi-region-replication.md)** (spec 002, deployed 2026-11-10). The API key, the usage plan,
+- Status: **superseded by [ADR 0017](0017-cognito-multi-region-replication.md)** (deployed 2026-11-10). The API key, the usage plan,
   `scripts/init-api-key.sh` and the SSM parameter `/drdemo/prod/api-key` no longer exist in the code; the text below is kept as history.
   Originally: accepted (known and accepted risk of a non-production demo)
 - Date: 2026-10-04

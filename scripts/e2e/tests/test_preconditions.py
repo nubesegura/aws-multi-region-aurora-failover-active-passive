@@ -29,22 +29,22 @@ def test_everything_ready_passes_and_masks_the_account() -> None:
 
 
 def test_names_follow_the_naming_convention() -> None:
-    assert api_stack_name("us-west-2", "prod") == "stk-uswest2-drdemo-api-prod"
-    assert function_name("us-east-2", "get-stats", "prod") == "fnc-useast2-drdemo-get-stats-prod"
+    assert api_stack_name("us-west-2", "dev") == "stk-uswest2-drdemo-api-dev"
+    assert function_name("us-east-2", "get-stats", "dev") == "fnc-useast2-drdemo-get-stats-dev"
     assert mask_account(ACCOUNT) == "********9012"
 
 
 def test_stack_not_complete_is_named() -> None:
     fake = FakePorts()
-    fake.stack_statuses["stk-uswest2-drdemo-api-prod"] = "UPDATE_ROLLBACK_COMPLETE"
-    fake.stack_statuses["stk-useast1-drdemo-dns-prod"] = None
+    fake.stack_statuses["stk-uswest2-drdemo-api-dev"] = "UPDATE_ROLLBACK_COMPLETE"
+    fake.stack_statuses["stk-useast1-drdemo-dns-dev"] = None
 
     report = verdict(fake)
 
     assert failed_names(report) == ["stacks"]
     detail = report.failed[0].detail
-    assert "stk-uswest2-drdemo-api-prod in us-west-2 is UPDATE_ROLLBACK_COMPLETE" in detail
-    assert "stk-useast1-drdemo-dns-prod in us-east-1 is missing" in detail
+    assert "stk-uswest2-drdemo-api-dev in us-west-2 is UPDATE_ROLLBACK_COMPLETE" in detail
+    assert "stk-useast1-drdemo-dns-dev in us-east-1 is missing" in detail
 
 
 def test_each_stack_is_looked_up_in_the_region_that_hosts_it() -> None:
@@ -53,10 +53,10 @@ def test_each_stack_is_looked_up_in_the_region_that_hosts_it() -> None:
     verdict(fake)
 
     assert fake.stack_queries == [
-        ("us-east-2", "stk-useast2-drdemo-edge-prod"),
-        ("us-east-1", "stk-useast1-drdemo-dns-prod"),
-        ("us-east-2", "stk-useast2-drdemo-api-prod"),
-        ("us-west-2", "stk-uswest2-drdemo-api-prod"),
+        ("us-east-2", "stk-useast2-drdemo-edge-dev"),
+        ("us-east-1", "stk-useast1-drdemo-dns-dev"),
+        ("us-east-2", "stk-useast2-drdemo-api-dev"),
+        ("us-west-2", "stk-uswest2-drdemo-api-dev"),
     ]
 
 
@@ -72,12 +72,12 @@ def test_health_503_fails() -> None:
 
 def test_fence_present_names_the_function() -> None:
     fake = FakePorts()
-    fake.fenced.add("fnc-useast2-drdemo-get-stats-prod")
+    fake.fenced.add("fnc-useast2-drdemo-get-stats-dev")
 
     report = verdict(fake)
 
     assert failed_names(report) == ["no fence"]
-    assert "fnc-useast2-drdemo-get-stats-prod" in report.failed[0].detail
+    assert "fnc-useast2-drdemo-get-stats-dev" in report.failed[0].detail
 
 
 def test_all_twelve_functions_are_inspected() -> None:

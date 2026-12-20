@@ -4,6 +4,8 @@ Versión en inglés (fuente): [docs/dr-test-report.md](../docs/dr-test-report.md
 
 Fecha de la prueba (UTC): 2026-11-11.
 
+Estos resultados se midieron en la cuenta de AWS anterior (entorno `prod` anterior), antes de que la demo pasara a la cuenta dev; se conservan como historia.
+
 Generado con `python -m dr_drill formal-report` a partir del `timeline.json` de 1 carpeta(s) de ejecución: `2026-11-11T19-49-33Z`. Todos los números salen de esas líneas de tiempo; ninguno se escribe a mano.
 
 ## Propósito

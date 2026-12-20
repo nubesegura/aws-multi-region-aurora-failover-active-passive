@@ -49,7 +49,7 @@ class CognitoGateway(Protocol):
 
 
 class ClientIdProvider(Protocol):
-    """Port that gives the user pool client id of each region (read-only SSM, task 3.2)."""
+    """Port that gives the user pool client id of each region (read-only SSM)."""
 
     def client_id(self, region: str) -> str:
         """Client id of the app client in the region."""

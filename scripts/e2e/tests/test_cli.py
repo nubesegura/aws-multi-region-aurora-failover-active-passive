@@ -185,7 +185,7 @@ def test_status_line_format_goes_to_log_and_console(tmp_path: Path) -> None:
 
 def test_failed_preconditions_stop_a_run_before_the_prompt(tmp_path: Path) -> None:
     harness = Harness(tmp_path)
-    harness.fake.fenced.add("fnc-useast2-drdemo-get-stats-prod")
+    harness.fake.fenced.add("fnc-useast2-drdemo-get-stats-dev")
 
     assert harness.run("run") == 3
 
@@ -290,7 +290,7 @@ def test_interruption_exits_130_and_points_to_the_runbook(tmp_path: Path) -> Non
 def test_console_guard_refuses_a_secret(tmp_path: Path) -> None:
     harness = Harness(tmp_path)
     harness.fake.account = "123456789012"
-    harness.fake.stack_statuses["stk-useast2-drdemo-edge-prod"] = "Fake-Password-123!"
+    harness.fake.stack_statuses["stk-useast2-drdemo-edge-dev"] = "Fake-Password-123!"
 
     harness.run("check")
 
@@ -360,8 +360,8 @@ def test_an_adapter_error_while_planning_exits_four(tmp_path: Path) -> None:
 def test_a_refused_fail_line_is_replaced_by_a_redacted_one(tmp_path: Path) -> None:
     harness = Harness(tmp_path)
     harness.fake.health = 503
-    harness.fake.stack_statuses["stk-useast2-drdemo-edge-prod"] = None
-    harness.fake.stack_statuses["stk-useast1-drdemo-dns-prod"] = "arn:aws:fake"
+    harness.fake.stack_statuses["stk-useast2-drdemo-edge-dev"] = None
+    harness.fake.stack_statuses["stk-useast1-drdemo-dns-dev"] = "arn:aws:fake"
 
     harness.run("check")
 

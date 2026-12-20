@@ -6,7 +6,6 @@ Description: >-
   (Status INACTIVE), and regional SSM parameters in us-west-2. Two-pass deployment: EnableReplica=false
   creates the ReplicaKey first, EnableReplica=true then creates UserPoolReplica and the attachment.
 
-# Design: security design review sections 3.2, 3.12, 3.13.
 # Naming: cgnp-<rc>-drdemo-<env>, cgnc-<rc>-drdemo-<app>-<env>, alias/kms-<rc>-drdemo-cognito-<env>.
 # Mandatory tags: team-owner, project-name, app-name, repo-name, env-type.
 
@@ -22,7 +21,7 @@ Parameters:
     Type: String
     Description: Environment tier (env-type tag and last name segment).
     AllowedValues: [dev, prod]
-    Default: prod
+    Default: dev
   PrimaryRegion:
     Type: String
     Description: Primary region where the Cognito User Pool and primary KMS MRK are created.
@@ -179,7 +178,7 @@ Resources:
       checkov:
         skip:
           - id: CKV_AWS_210
-            comment: "Synthetic demo accounts; SMS/hardware MFA is out of scope per spec 002 requirements."
+            comment: "Synthetic demo accounts; SMS/hardware MFA is out of scope for this demo."
           - id: CKV_AWS_303
             comment: "Essentials tier selected for multi-region replication; advanced security threat protection is Plus tier."
     Properties:

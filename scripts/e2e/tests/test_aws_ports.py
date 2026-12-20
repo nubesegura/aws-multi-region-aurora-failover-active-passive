@@ -161,11 +161,11 @@ def test_client_id_is_read_from_ssm() -> None:
     clients.stub("ssm", "us-west-2").add_response(
         "get_parameter",
         {"Parameter": {"Value": "client-value"}},
-        {"Name": "/drdemo/prod/cognito/BankClientId"},
+        {"Name": "/drdemo/dev/cognito/BankClientId"},
     )
 
     with clients.active():
-        assert SsmClientIds(clients, "prod").client_id("us-west-2") == "client-value"
+        assert SsmClientIds(clients, "dev").client_id("us-west-2") == "client-value"
 
 
 def test_client_id_is_read_once_per_region() -> None:
@@ -173,7 +173,7 @@ def test_client_id_is_read_once_per_region() -> None:
     clients.stub("ssm", "us-west-2").add_response(
         "get_parameter", {"Parameter": {"Value": "client-value"}}
     )
-    ids = SsmClientIds(clients, "prod")
+    ids = SsmClientIds(clients, "dev")
 
     with clients.active():
         assert ids.client_id("us-west-2") == "client-value"

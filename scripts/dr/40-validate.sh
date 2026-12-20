@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 40-validate.sh - validate the service on the custom domain after a promotion or a traffic switch (requirement 7.1).
+# 40-validate.sh - validate the service on the custom domain after a promotion or a traffic switch.
 #
 # Calls GET /stats and GET /health?deep=true on https://<API_DOMAIN_NAME> and prints served_by_region and
 # database_role of both, plus counts per region. Optionally waits for DNS to reach an expected region and posts

@@ -1,16 +1,17 @@
-# Destroy workflow of the DR demo (requirements 8.5, 8.6 and spec 002 requirement 1.9). Manual only and double confirmed by typing two phrases.
+# Destroy workflow of the DR demo . Manual only and double confirmed by typing two phrases.
 # It runs scripts/destroy.sh: deletion protection off (first, confirmed), dns, api stacks, cognito stacks (pool deletion protection
 # lifted through a stack update, replica attachment INACTIVE, replica stack deleted before the primary one, then both retained KMS keys
 # scheduled for deletion with the 7-day minimum window), detach of every global cluster member (live roles), database stacks (final
 # snapshots, DELETED afterwards unless the input keep_final_snapshots is true), edge (primary region; buckets emptied with all
-# versions), artifact buckets and the bootstrap stacks of the two data regions, then a leftover check: everything tagged
-# repo-name=<project> must be gone, except KMS keys pending deletion and the global bootstrap stack; anything else fails the run.
+# versions), the SAM artifacts of this project in the baseline buckets (only the objects under the stack-name prefix, never
+# the buckets), then a leftover check: everything tagged repo-name=<project> must be gone, except KMS keys pending deletion
+# and the global zone and bootstrap stacks; anything else fails the run.
 #
-# The bootstrap stack of the global region (deploy role, execution role, artifact bucket) is NOT deleted here: this workflow
-# runs under that role. Delete it afterwards, locally with the owner's credentials:
+# The zone stack (public subzone) and the bootstrap stack (execution role) of the global region are NOT deleted here.
+# Afterwards: 1. the owner removes the NS record of the subzone from the parent zone; 2. locally, with the owner's credentials:
 #   AWS_PROFILE=<owner profile> bash scripts/destroy-bootstrap.sh
 #
-# Runs only from refs/heads/main. Required in the GitHub Environment "prod" (same names as deploy.yml):
+# Runs only from refs/heads/main. Required in the GitHub Environment "dev" (same names as deploy.yml):
 #   Variables: AWS_REGION_PRIMARY AWS_REGION_SECONDARY AWS_REGION_GLOBAL (HOSTED_ZONE_ID optional: lists the ACM records)
 #   Secret:    AWS_ROLE_ARN
 # Inputs: confirm = destroy-aws-multi-region-aurora-failover-active-passive ; confirm_deletion_protection = disable-deletion-protection ;
@@ -40,14 +41,14 @@ on:
 permissions: {}
 
 concurrency:
-  group: drdemo-prod-infrastructure
+  group: drdemo-dev-infrastructure
   cancel-in-progress: false
 
 jobs:
   destroy:
-    name: destroy prod
+    name: destroy dev
     runs-on: ubuntu-latest
-    environment: prod
+    environment: dev
     timeout-minutes: 240
     permissions:
       contents: read
@@ -76,9 +77,14 @@ jobs:
             if [[ -z "${!name:-}" ]]; then missing+=("variable ${name}"); fi
           done
           if [[ -z "${AWS_ROLE_ARN:-}" ]]; then missing+=("secret AWS_ROLE_ARN"); fi
+          if [[ "${AWS_ROLE_ARN:-}" == "REPLACE_ME" ]]; then
+            echo "::error title=Secret AWS_ROLE_ARN not set::the secret still holds the sentinel REPLACE_ME"
+            echo "Replace it under Settings > Environments > dev > Secrets with the ARN of the account baseline deploy role."
+            exit 1
+          fi
           if ((${#missing[@]} > 0)); then
-            echo "::error title=Missing configuration in the prod environment::${missing[*]}"
-            echo "The GitHub Environment 'prod' does not define:"
+            echo "::error title=Missing configuration in the dev environment::${missing[*]}"
+            echo "The GitHub Environment 'dev' does not define:"
             printf '  - %s\n' "${missing[@]}"
             exit 1
           fi
@@ -130,7 +136,7 @@ jobs:
           role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
           aws-region: ${{ vars.AWS_REGION_GLOBAL }}
           role-duration-seconds: 3600
-      - name: Group 3 - artifact buckets, bootstrap stacks of the data regions, leftovers
+      - name: Group 3 - SAM artifacts of the project, leftovers
         run: |
           bash scripts/destroy.sh --steps 7-8 --confirm "${CONFIRM}" \
             --confirm-deletion-protection "${CONFIRM_DELETION_PROTECTION}" ${KEEP_FLAG:+"${KEEP_FLAG}"}

@@ -1,33 +1,38 @@
-# Deploy workflow of the DR demo (requirement 8.2). Manual only: a push to main never deploys, because the stack costs
+# Deploy workflow of the DR demo. Manual only: a push to main never deploys, because the stack costs
 # money while it runs (about USD 13-15 per day, see the README).
 #
-# REQUIRED CONFIGURATION in the GitHub Environment "prod" (Settings > Environments > prod). The first step fails with a
+# REQUIRED CONFIGURATION in the GitHub Environment "dev" (Settings > Environments > dev). The first step fails with a
 # clear message when something below is missing. Nothing here is read from the repository files.
 #
 #   Variables (Environment variables):
 #     AWS_REGION_PRIMARY    region of the primary database, API, Cognito pool and edge (static sites) for example us-east-2
 #     AWS_REGION_SECONDARY  region of the secondary database and API at creation      for example us-west-2
-#     AWS_REGION_GLOBAL     region of the dns stack and of the bootstrap stack (deploy role) for example us-east-1
-#     API_DOMAIN_NAME       custom domain of the API (host name inside the hosted zone)  for example api.example.com
+#     AWS_REGION_GLOBAL     region of the dns, zone and bootstrap stacks for example us-east-1
+#     API_DOMAIN_NAME       custom domain of the API (host name inside the hosted zone)  for example api.drdemo.example.com
 #     HOSTED_ZONE_ID        Route 53 public hosted zone id that contains API_DOMAIN_NAME
 #     DB_INSTANCE_CLASS     optional, default db.r6g.large (never db.t*: Global Database does not support them)
 #     ENGINE_VERSION        optional, default 16.15 (Aurora PostgreSQL; must support Global Database in both regions)
 #     ALERT_EMAIL           optional, e-mail subscribed to the alert topics (empty: no subscription)
 #
 #   Secrets (Environment secrets):
-#     AWS_ROLE_ARN          ARN of the deploy role created by the one-time bootstrap (output DeployRoleArn)
+#     AWS_ROLE_ARN          ARN of the account baseline deploy role (created as REPLACE_ME by scripts/sync-github-env.sh)
 #
-#   Authentication uses Amazon Cognito Multi-Region Replication (spec 002): the cognito step deploys the primary
+#   Authentication uses Amazon Cognito Multi-Region Replication (ADR 0017): the cognito step deploys the primary
 #   User Pool in AWS_REGION_PRIMARY and the replica configuration in AWS_REGION_SECONDARY in two passes (the KMS
-#   replica key first, then the pool replica) and finishes with deletion protection ACTIVE, publishing the regional
-#   User Pool ARN and App Client IDs to SSM (/drdemo/prod/cognito/*). The api step reads those SSM parameters and
+#   replica key first, then the pool replica) and finishes with the deletion protection value of parameters/dev.json, publishing the regional
+#   User Pool ARN and App Client IDs to SSM (/drdemo/dev/cognito/*). The api step reads those SSM parameters and
 #   passes them to each regional API stack.
 #
-# One-time owner steps outside this workflow: deploy templates/bootstrap.yaml in the global region with
-# CreateDeployRole=true (creates the deploy role and the CloudFormation execution role), and set the Environment
-# protection rules (required reviewers, deployment branch main). See the README.
-# Account baseline (repository nubesegura-accounts-baseline): the GitHub OIDC provider and the API Gateway CloudWatch
-# Logs role of each data region must exist before this workflow runs.
+# One-time owner steps outside this workflow (us-east-1, owner credentials; see the README):
+#   1. deploy templates/zone.yaml (the public subzone of the demo) and note its outputs HostedZoneId and NameServers;
+#   2. add one NS record for the subzone in the parent zone, with those four name servers (the parent zone is managed in
+#      the DNS repository, so the record is requested there);
+#   3. deploy templates/bootstrap.yaml with HostedZoneId (creates the CloudFormation execution role);
+#   4. set the GitHub Environment variables above, the deployment branch main and the secret AWS_ROLE_ARN.
+# The workflow stops early when the baseline artifact buckets are unreachable or when the NS delegation is not visible.
+# Account baseline (repository nubesegura-accounts-baseline): the GitHub OIDC provider, the deploy role (secret
+# AWS_ROLE_ARN), the API Gateway CloudWatch Logs role and the SAM artifact bucket of each data region already exist
+# in the account; this project never creates them.
 #
 # The deploy role session lasts one hour, so the work is split in three groups with a fresh OIDC login before each.
 name: deploy
@@ -38,14 +43,14 @@ on:
 permissions: {}
 
 concurrency:
-  group: drdemo-prod-infrastructure
+  group: drdemo-dev-infrastructure
   cancel-in-progress: false
 
 jobs:
   deploy:
-    name: deploy prod
+    name: deploy dev
     runs-on: ubuntu-latest
-    environment: prod
+    environment: dev
     timeout-minutes: 240
     permissions:
       contents: read
@@ -75,11 +80,16 @@ jobs:
             if [[ -z "${!name:-}" ]]; then missing+=("variable ${name}"); fi
           done
           if [[ -z "${AWS_ROLE_ARN:-}" ]]; then missing+=("secret AWS_ROLE_ARN"); fi
+          if [[ "${AWS_ROLE_ARN:-}" == "REPLACE_ME" ]]; then
+            echo "::error title=Secret AWS_ROLE_ARN not set::the secret still holds the sentinel REPLACE_ME"
+            echo "Replace it under Settings > Environments > dev > Secrets with the ARN of the account baseline deploy role."
+            exit 1
+          fi
           if ((${#missing[@]} > 0)); then
-            echo "::error title=Missing configuration in the prod environment::${missing[*]}"
-            echo "The GitHub Environment 'prod' does not define:"
+            echo "::error title=Missing configuration in the dev environment::${missing[*]}"
+            echo "The GitHub Environment 'dev' does not define:"
             printf '  - %s\n' "${missing[@]}"
-            echo "Add them under Settings > Environments > prod (names and meaning: header of .github/workflows/deploy.yml)."
+            echo "Add them under Settings > Environments > dev (names and meaning: header of .github/workflows/deploy.yml)."
             exit 1
           fi
           echo "All required variables and secrets are defined."
@@ -100,14 +110,17 @@ jobs:
         with:
           python-version: "3.14"
 
+      - name: Make sure dig is available (the delegation check of deploy.sh uses it)
+        run: command -v dig || sudo apt-get install -y dnsutils
+
       - name: AWS login (group 1)
         uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
         with:
           role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
           aws-region: ${{ vars.AWS_REGION_GLOBAL }}
           role-duration-seconds: 3600
-      - name: Group 1 - bootstrap (data regions), edge, cognito, network, database primary
-        run: bash scripts/deploy.sh --steps bootstrap,edge,cognito,network,db-primary
+      - name: Group 1 - edge, cognito, network, database primary
+        run: bash scripts/deploy.sh --steps edge,cognito,network,db-primary
 
       - name: AWS login (group 2)
         uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0

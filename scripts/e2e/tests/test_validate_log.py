@@ -56,7 +56,7 @@ def test_a_gateway_error_or_no_answer_may_hide_a_deposit_so_it_is_unknown(code: 
 
 
 def test_github_prefixes_and_ansi_colours_are_ignored() -> None:
-    prefix = "prod\tGroup 3 - validate the service on the custom domain\t"
+    prefix = "dev\tGroup 3 - validate the service on the custom domain\t"
     ansi_header = f"{prefix}\x1b[36;1m{HEADER}\x1b[0m"
     ansi_skipped = f"{prefix}﻿\x1b[33;1m{SKIPPED_LINE}\x1b[0m"
 

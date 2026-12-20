@@ -170,7 +170,7 @@ class Abandoned:
     """A movement given up: a permanent client error or the maximum outage.
 
     The ledger may or may not hold it (a timeout or a 5xx can hide a committed write), so
-    task 3.5 treats it as part of the uncertainty band, never as an acknowledged write.
+    the drill report treats it as part of the uncertainty band, never as an acknowledged write.
     """
 
     label: str

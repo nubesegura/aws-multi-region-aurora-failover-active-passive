@@ -98,7 +98,7 @@ def dispatch_writes(settings: Settings) -> tuple[str, ...]:
 
 @dataclass(frozen=True)
 class RunContext:
-    """What a command that writes to prod receives, after the checks and the confirmation."""
+    """What a command that writes to the deployed environment receives, after the checks."""
 
     settings: Settings
     ports: PreconditionPorts
@@ -322,7 +322,7 @@ def _plan(settings: Settings, ports: PreconditionPorts, writes: Sequence[str]) -
         f"Account: {mask_account(ports.identity.caller_account())}",
         f"Regions: primary {settings.region_primary}, secondary {settings.region_secondary}, "
         f"global {settings.region_global}",
-        "Writes to prod during this run:",
+        "Writes to the deployed environment during this run:",
         *(f"  - {write}" for write in writes),
     ]
 
@@ -351,12 +351,12 @@ def _writing_command(
         return EXIT_USAGE
     code = _check(deps, settings, ports, guard)
     if code != EXIT_OK:
-        deps.err.write("Preconditions failed: nothing was written to prod.\n")
+        deps.err.write("Preconditions failed: nothing was written to the deployed environment.\n")
         return code
     for line in _plan(settings, ports, writes):
         _emit(deps, guard, line)
     if not _confirmed(deps, authorized):
-        deps.err.write("Confirmation refused: nothing was written to prod.\n")
+        deps.err.write("Confirmation refused: nothing was written to the deployed environment.\n")
         return EXIT_ABORTED
     log = RunLog(run_folder(deps.runs_dir, deps.clock()) / "run.log", guard, deps.clock)
     context = RunContext(settings, ports, guard, log, lambda text: _emit(deps, guard, text))

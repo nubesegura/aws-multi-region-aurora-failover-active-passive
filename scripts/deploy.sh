@@ -1,39 +1,41 @@
 #!/usr/bin/env bash
-# deploy.sh - ordered deployment of every stack (requirement 8.2). Used by the deploy workflow and by the owner.
+# deploy.sh - ordered deployment of every stack. Used by the deploy workflow and by the owner.
 #
-# Order (security design 3.13, spec 002): bootstrap (artifact bucket of the two data regions) -> edge -> cognito
+# Order: edge -> cognito
 # (two passes: primary User Pool, KMS MRK and App Clients in us-east-2, then the KMS ReplicaKey in us-west-2, then the
-# UserPoolReplica in us-east-2 and the regional attachment and SSM outputs in us-west-2, then deletion protection ACTIVE)
+# UserPoolReplica in us-east-2 and the regional attachment and SSM outputs in us-west-2, then the deletion protection value of parameters/dev.json)
 # -> network (VPC of both data regions) -> database primary -> database secondary ->
 # schema bootstrap (Data API on, SQL, Data API off) -> api (both regions, receiving regional Cognito parameters from SSM) ->
 # dns -> publish of the two static sites (monitoring dashboard and banking app; the step named dashboard runs both publishers).
 # Values move between stacks as parameters read from stack outputs or SSM (no cross-region exports).
 #
-# One-time owner step, not done here: the bootstrap stack of the global region (us-east-1; deploy role and CloudFormation
-# execution role; deploy templates/bootstrap.yaml with CreateDeployRole=true). This script verifies it exists and passes
-# its execution role to CloudFormation (--role-arn). The dns stack also stays in the global region (ADR 0003): the Route 53
-# control plane is reached through us-east-1, so a weight switch survives a real us-east-2 outage.
-# Account baseline, not part of this project: the GitHub OIDC provider and the API Gateway CloudWatch Logs role of
-# each region come from the repository nubesegura-accounts-baseline. The api step checks that the role is set.
+# One-time owner steps, not done here (us-east-1, owner credentials): the zone stack (templates/zone.yaml, the public
+# subzone), the NS delegation of that subzone in the parent zone, and the bootstrap stack (templates/bootstrap.yaml, the
+# CloudFormation execution role). This script verifies that the bootstrap stack exists and passes its execution role to
+# CloudFormation (--role-arn). The dns stack also stays in the global region (ADR 0003): the Route 53 control plane is
+# reached through us-east-1, so a weight switch survives a real us-east-2 outage.
+# Account baseline, not part of this project (repository nubesegura-accounts-baseline): the GitHub OIDC provider and
+# deploy role, the API Gateway CloudWatch Logs role of each region, and the SAM artifact bucket of each data region
+# (the api step uploads there under the prefix <stack name>). Before anything else this script checks that both buckets
+# are reachable and that the public DNS delegates the subzone to the name servers of the hosted zone.
 #
 # Safe to repeat. It never redeploys the database stacks after the roles swapped (drill/failover): it checks the
-# live writer first and skips them with a warning (design C19, T-DRIFT). The dns weights of an existing dns stack are
+# live writer first and skips them with a warning (see ADR 0016). The dns weights of an existing dns stack are
 # kept (a repeat deploy never moves traffic back by itself).
 #
 # UNDO:    scripts/destroy.sh removes everything. A single stack can be rolled back by redeploying the previous commit.
-# Usage:   scripts/deploy.sh [--dry-run] [--steps bootstrap,edge,cognito,network,db-primary,db-secondary,schema,api,dns,dashboard]
+# Usage:   scripts/deploy.sh [--dry-run] [--steps edge,cognito,network,db-primary,db-secondary,schema,api,dns,dashboard]
 #          (default: all steps in that order; the workflow runs them in groups so that each group fits one role session)
 # Variables (GitHub variables unless noted):
 #   AWS_REGION_PRIMARY AWS_REGION_SECONDARY AWS_REGION_GLOBAL API_DOMAIN_NAME HOSTED_ZONE_ID
-#   GITHUB_REPOSITORY owner/repo (set by GitHub Actions; bootstrap step)
-#   DB_INSTANCE_CLASS ENGINE_VERSION ALERT_EMAIL (optional; defaults come from parameters/prod.json)
+#   DB_INSTANCE_CLASS ENGINE_VERSION ALERT_EMAIL (optional; defaults come from parameters/dev.json)
 set -euo pipefail
 
 # shellcheck source=lib/common.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib/common.sh"
 
 SCRIPT_DIR="${REPO_ROOT}/scripts"
-readonly -a ALL_STEPS=(bootstrap edge cognito network db-primary db-secondary schema api dns dashboard)
+readonly -a ALL_STEPS=(edge cognito network db-primary db-secondary schema api dns dashboard)
 steps_arg=""
 while (($# > 0)); do
   case "$1" in
@@ -77,10 +79,7 @@ validate_zone
 if want api; then
   is_dry_run || require_cmds sam
 fi
-if want bootstrap; then
-  require_env GITHUB_REPOSITORY
-  [[ "${GITHUB_REPOSITORY}" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] || die "GITHUB_REPOSITORY must look like owner/repo"
-fi
+is_dry_run || require_cmds dig
 
 declare -A db_common=()
 load_params db_common '.database.Common'
@@ -106,7 +105,7 @@ stack_boot_global="$(stack_name "${AWS_REGION_GLOBAL}" bootstrap)"
 EXEC_ROLE_ARN=""
 DATA_API_ENABLED=0
 
-# Last line of defence for threat T-MASTER: if anything fails while the Data API is on, try to close it.
+# Last line of defence for the open Data API: if anything fails while the Data API is on, try to close it.
 on_exit() {
   local rc=$?
   trap - EXIT
@@ -149,7 +148,7 @@ load_global_context() {
   if ! is_dry_run; then
     case "${status}" in
       CREATE_COMPLETE | UPDATE_COMPLETE | UPDATE_ROLLBACK_COMPLETE) ;;
-      *) die "bootstrap stack ${stack_boot_global} is missing or not healthy in ${AWS_REGION_GLOBAL} (state: ${status:-absent}). It is a one-time owner step: deploy templates/bootstrap.yaml there with CreateDeployRole=true (see the README)." ;;
+      *) die "bootstrap stack ${stack_boot_global} is missing or not healthy in ${AWS_REGION_GLOBAL} (state: ${status:-absent}). It is a one-time owner step: deploy templates/zone.yaml and then templates/bootstrap.yaml there (see the README)." ;;
     esac
   fi
   EXEC_ROLE_ARN="$(stack_output "${AWS_REGION_GLOBAL}" "${stack_boot_global}" CfnExecRoleArn)"
@@ -158,29 +157,6 @@ load_global_context() {
 # ---------------------------------------------------------------------------------------------
 # Steps
 # ---------------------------------------------------------------------------------------------
-# bootstrap_region REGION ; artifact bucket stack of one data region
-bootstrap_region() {
-  local region="$1" owner repo boot_stack bucket
-  owner="${GITHUB_REPOSITORY%%/*}"
-  repo="${GITHUB_REPOSITORY#*/}"
-  boot_stack="$(stack_name "${region}" bootstrap)"
-  # A template larger than the 51,200 byte inline limit goes through the artifact bucket that this same stack owns
-  # (an update only: the first creation has no bucket yet, and cfn_deploy stops with a message then).
-  bucket=""
-  if is_dry_run || [[ -n "$(stack_status "${region}" "${boot_stack}")" ]]; then
-    bucket="$(stack_output "${region}" "${boot_stack}" ArtifactBucketName)"
-  fi
-  cfn_deploy "${region}" "${boot_stack}" "${REPO_ROOT}/templates/bootstrap.yaml" CAPABILITY_NAMED_IAM "${EXEC_ROLE_ARN}" "${bucket}" \
-    "EnvType=${ENV_TYPE}" "CreateDeployRole=false" "GitHubOrg=${owner}" "GitHubRepo=${repo}"
-}
-
-# The two data regions are independent: both bootstrap stacks are deployed at the same time.
-step_bootstrap() {
-  run_parallel "${AWS_REGION_PRIMARY}" bootstrap_region "${AWS_REGION_PRIMARY}" \
-    "${AWS_REGION_SECONDARY}" bootstrap_region "${AWS_REGION_SECONDARY}"
-  log "bootstrap of ${AWS_REGION_GLOBAL} (deploy role and execution role) is owner-managed and was only verified"
-}
-
 step_edge() {
   local -A params=()
   local -a overrides=()
@@ -231,7 +207,8 @@ cognito_secondary() {
 # step_cognito ; two passes so the KMS ReplicaKey exists in AWS_REGION_SECONDARY before the UserPoolReplica is created:
 #   pass 1  primary EnableReplica=false (pool, MRK, clients, SSM) -> secondary EnableReplica=false (ReplicaKey, alias)
 #   pass 2  primary EnableReplica=true (UserPoolReplica)          -> secondary EnableReplica=true (attachment INACTIVE, SSM)
-#   step 3b primary UserPoolDeletionProtection=ACTIVE (steady state, COG-04); destroy.sh lifts it again.
+#   step 3b primary UserPoolDeletionProtection=<value of parameters/dev.json> (INACTIVE in dev; ACTIVE would be the
+#           steady state of a long-lived environment, COG-04, and destroy.sh lifts it again).
 # Pass 1 is skipped when the primary stack already has EnableReplica=true: going back to false would delete the replica.
 step_cognito() {
   local current
@@ -246,8 +223,10 @@ step_cognito() {
   log "cognito pass 2: ${AWS_REGION_PRIMARY} EnableReplica=true (UserPoolReplica), then ${AWS_REGION_SECONDARY} EnableReplica=true (attachment, SSM)"
   cognito_primary true INACTIVE
   cognito_secondary true
-  log "cognito step 3b: ${AWS_REGION_PRIMARY} UserPoolDeletionProtection=ACTIVE"
-  cognito_primary true ACTIVE
+  local final_protection
+  final_protection="$(jq -r '.cognito.Primary.UserPoolDeletionProtection' "${PARAMS_FILE}")"
+  log "cognito step 3b: ${AWS_REGION_PRIMARY} UserPoolDeletionProtection=${final_protection} (from parameters/dev.json)"
+  cognito_primary true "${final_protection}"
   cognito_tag_replica
 }
 
@@ -340,7 +319,7 @@ deploy_database() {
 
 step_db_primary() {
   if ! databases_safe_to_update; then
-    warn "the cluster of ${AWS_REGION_PRIMARY} is not the global writer any more (a drill or failover swapped the roles): the database stacks are NOT updated (design C19)."
+    warn "the cluster of ${AWS_REGION_PRIMARY} is not the global writer any more (a drill or failover swapped the roles): the database stacks are NOT updated."
     return 0
   fi
   deploy_database primary false
@@ -348,7 +327,7 @@ step_db_primary() {
 
 step_db_secondary() {
   if ! databases_safe_to_update; then
-    warn "roles are swapped: the secondary database stack is NOT updated (design C19)."
+    warn "roles are swapped: the secondary database stack is NOT updated."
     return 0
   fi
   # The primary stack is complete here, so its instance exists (the secondary can only be created after it).
@@ -380,22 +359,21 @@ step_schema() {
 
 # sam_deploy_api REGION
 sam_deploy_api() {
-  local region="$1" db_stack stack boot_stack bucket
+  local region="$1" db_stack stack bucket
   local -A params=()
   local -a overrides=() shown=() args=()
   db_stack="$(stack_name "${region}" database)"
   stack="$(stack_name "${region}" api)"
-  boot_stack="$(stack_name "${region}" bootstrap)"
-  bucket="$(stack_output "${region}" "${boot_stack}" ArtifactBucketName)"
+  bucket="$(baseline_bucket "${region}")"
   load_params params '.api.Common'
   params[ApiDomainName]="${API_DOMAIN_NAME}"
   params[HostedZoneId]="${HOSTED_ZONE_ID}"
-  # CORS allow-list (A16): the monitoring site first, then the banking site (outputs of the edge stack, task 4.3).
+  # CORS allow-list: the monitoring site first, then the banking site (outputs of the edge stack).
   local monitor_domain bank_domain
   monitor_domain="$(stack_output "${AWS_REGION_PRIMARY}" "${stack_edge}" DistributionDomainName)"
   bank_domain="$(stack_output "${AWS_REGION_PRIMARY}" "${stack_edge}" BankDistributionDomainName)"
   [[ -n "${monitor_domain}" ]] || die "edge stack output DistributionDomainName is empty (is the edge stack deployed?)"
-  [[ -n "${bank_domain}" ]] || die "edge stack output BankDistributionDomainName is empty: deploy the edge stack with the banking site first (task 4.3)"
+  [[ -n "${bank_domain}" ]] || die "edge stack output BankDistributionDomainName is empty: deploy the edge stack with the banking site first"
   params[AllowedOrigins]="https://${monitor_domain},https://${bank_domain}"
   params[DbEndpoint]="$(stack_output "${region}" "${db_stack}" DbClusterEndpoint)"
   params[DbClusterResourceId]="$(stack_output "${region}" "${db_stack}" DbClusterResourceId)"
@@ -416,7 +394,7 @@ sam_deploy_api() {
     [[ "${item}" == *= ]] && overrides[index]="${item}\"\""
     shown+=("${overrides[${index}]}")
   done
-  args=(deploy --config-env prod-api --stack-name "${stack}" --region "${region}" --s3-bucket "${bucket}"
+  args=(deploy --config-env api --stack-name "${stack}" --region "${region}" --s3-bucket "${bucket}" --s3-prefix "${stack}"
     --role-arn "${EXEC_ROLE_ARN}" --tags "${TAGS[@]}" --parameter-overrides)
   assert_stack_deployable "${region}" "${stack}"
   log "deploy stack ${stack} (${region}) with sam"
@@ -452,9 +430,9 @@ step_api() {
   fi
   log "sam build (one build, deployed to both regions)"
   if is_dry_run; then
-    log "[dry-run] sam build --config-env prod-api"
+    log "[dry-run] sam build --config-env api"
   else
-    (cd "${REPO_ROOT}" && sam build --config-env prod-api)
+    (cd "${REPO_ROOT}" && sam build --config-env api)
   fi
   # Both regions at once. Their certificates share one DNS validation record (same name and value for the same domain
   # in the same account); CloudFormation writes it with an upsert of identical content, so the order does not matter.
@@ -507,9 +485,10 @@ if want db-primary || want db-secondary; then
   log "pre-flight: engine version and instance class"
   check_engine_and_class
 fi
+check_baseline_buckets "${AWS_REGION_PRIMARY}" "${AWS_REGION_SECONDARY}"
+check_zone_delegation
 load_global_context
 
-want bootstrap && step_bootstrap
 if want edge && want network; then
   step_edge_and_network
 else

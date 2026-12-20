@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Download the Amazon RDS global CA bundle into src/backend/certs/ so that `sam build` packages it
-# and the Lambda functions can verify the Aurora server certificate (requirement 4.4).
+# and the Lambda functions can verify the Aurora server certificate.
 # Undo: delete src/backend/certs/ (it is git-ignored). Needs no AWS credentials.
 set -euo pipefail
 

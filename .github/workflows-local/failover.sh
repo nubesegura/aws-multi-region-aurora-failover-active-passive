@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# failover.sh - Local workflow runner equivalent of .github/workflows/failover.yml (spec 002, task 3.3).
+# failover.sh - Local workflow runner equivalent of .github/workflows/failover.yml.
 #
 # Supports directions:
 #   to-secondary:

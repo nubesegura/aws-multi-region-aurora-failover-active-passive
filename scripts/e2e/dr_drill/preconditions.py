@@ -1,4 +1,4 @@
-"""Read-only preconditions of the drill: nothing is written to prod unless every check passes."""
+"""Read-only preconditions of the drill: nothing is written unless every check passes."""
 
 from __future__ import annotations
 

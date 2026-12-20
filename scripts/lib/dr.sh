@@ -3,7 +3,7 @@
 #
 # Vocabulary: "primary region" and "secondary region" are the regions at CREATION (AWS_REGION_PRIMARY and
 # AWS_REGION_SECONDARY). RDS swaps the real writer at runtime, so every decision here reads the live roles from
-# describe-global-clusters (design C26) and never assumes the primary region is the writer.
+# describe-global-clusters and never assumes the primary region is the writer.
 #
 # Fencing = reserved concurrency 0 on the six functions of a region. It is the only protection against split brain
 # after an unplanned failover (threat T-SPLIT): the old cluster may still accept writes.
@@ -293,7 +293,7 @@ weights_for_region() {
 }
 
 # ---------------------------------------------------------------------------------------------
-# Cognito Multi-Region Replication attachment status (spec 002, requirements 6.1 and 6.4)
+# Cognito Multi-Region Replication attachment status
 # ---------------------------------------------------------------------------------------------
 # cognito_stack_set_parameter REGION PARAMETER VALUE
 # Updates ONE parameter of the cognito stack of REGION through CloudFormation (never through a direct service call: a direct

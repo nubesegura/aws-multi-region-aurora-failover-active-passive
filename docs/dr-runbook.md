@@ -8,15 +8,15 @@ Spanish copy: [docs-es/dr-runbook.md](../docs-es/dr-runbook.md) (English is the 
 >    are gone too. The simulation is reversible; a real failover is not.
 > 2. Aurora Global Database replication is **asynchronous**. The usual lag is about one second, so an unplanned failover
 >    can lose the writes of roughly the last second. That is a typical value, not a guarantee. A planned switchover loses nothing.
-> 3. **The planned drill was run on AWS twice**: by hand on 2026-10-14 and, with the automated runner, on 2026-11-11 (see
+> 3. **The planned drill was run on AWS twice** (in a previous AWS account, in the former `prod` environment; the demo is now configured for the dev account): by hand on 2026-10-14 and, with the automated runner, on 2026-11-11 (see
 >    [Observed values](#observed-values) and the [DR drill test report](dr-test-report.md)). The
 >    **unplanned path (U1 to U8) and the manual rebuild of a secondary (U7) were never run**: they were written from the AWS
 >    documentation. Do them in a throwaway account first.
 > 4. The RTO target is 15 minutes. In the one measured run of 2026-11-11 the write RTO was 196.8 s to the secondary and 82.7 s back
 >    to the primary (the whole drill, from baseline to ledger check, took about 12 minutes); one run is not a guarantee.
-> 5. Deletion protection is **on** again (`DeletionProtection` is `true` in `parameters/prod.json`, restored by commit `9c40f1b`); the
->    destroy procedure switches it off first, after a typed confirmation.
-> 6. The 2026-10-14 values below are history from the **API key era**. Since spec 002 the API uses Cognito Bearer ID tokens
+> 5. Deletion protection is **off** in `parameters/dev.json` (`DeletionProtection` is `false`, because the demo is destroyed after use);
+>    the destroy procedure switches it off first anyway, after a typed confirmation. The earlier `prod` file had it `true`.
+> 6. The 2026-10-14 values below are history from the **API key era**. Since ADR 0017 the API uses Cognito Bearer ID tokens
 >    and the `failover` workflow also activates and deactivates the Cognito replica (about 40 s per direction). The current
 >    measurement is the 2026-11-11 drill in the [test report](dr-test-report.md).
 
@@ -28,8 +28,8 @@ What changes in which AWS resource, step by step: [simulated outage of us-east-2
 ### Live demo: three workflows with no inputs
 
 For a presentation, run these three in order from *Actions*, branch `main`: only click *Run workflow*, there is nothing to type.
-The regions come from the `prod` Environment. They run the same scripts and steps as `simulate-outage` and `failover`; the typed
-confirmation is replaced by the click and the protection of the `prod` Environment (owner decision 2026-11-13). The automated drill
+The regions come from the `dev` Environment. They run the same scripts and steps as `simulate-outage` and `failover`; the typed
+confirmation is replaced by the click and the protection of the `dev` Environment (owner decision 2026-11-13). The automated drill
 runner keeps using `simulate-outage` and `failover`.
 
 | # | Workflow | Same as | Diagram | Local equivalent |
@@ -43,7 +43,7 @@ local scripts ask one y/N question (`--yes` skips it, `--dry-run` makes no AWS c
 
 ### Planned drill with the workflows (both regions healthy, no data loss)
 
-Run from GitHub: *Actions > simulate-outage* and *Actions > failover*, branch `main`, Environment `prod`. They use the same scripts
+Run from GitHub: *Actions > simulate-outage* and *Actions > failover*, branch `main`, Environment `dev`. They use the same scripts
 as the table below, stop at the first failing step and write a job summary (actor, seconds per step, writer region before and after,
 consistency result). No `--force`, `--unplanned` or `FORCE_UNFENCE` is ever passed by a workflow.
 
@@ -56,10 +56,10 @@ consistency result). No `--force`, `--unplanned` or `FORCE_UNFENCE` is ever pass
 
 Notes for the workflows:
 
-- `simulate-outage`, `failover`, `deploy` and `destroy` share the concurrency group `drdemo-prod-infrastructure`: they never run at the
+- `simulate-outage`, `failover`, `deploy` and `destroy` share the concurrency group `drdemo-dev-infrastructure`: they never run at the
   same time. GitHub keeps only one **pending** run per group, so a queued `deploy` can silently replace a queued `failover` (and the
   other way round). After dispatching, open the run list and confirm that your run started.
-- The workflows need the `prod` Environment variables (`AWS_REGION_PRIMARY`, `AWS_REGION_SECONDARY`, `AWS_REGION_GLOBAL`,
+- The workflows need the `dev` Environment variables (`AWS_REGION_PRIMARY`, `AWS_REGION_SECONDARY`, `AWS_REGION_GLOBAL`,
   `API_DOMAIN_NAME`, `HOSTED_ZONE_ID`) and the secret `AWS_ROLE_ARN`. They hold no Cognito token or password. Without a token the
   workflow validates only the serving region through `GET /health?deep=true`: the `/stats` baseline, the 0.01 deposit probe and the
   ledger consistency check (`45-consistency.sh`) are **skipped** in the workflow (the step prints that it skipped). Run
@@ -71,7 +71,7 @@ Notes for the workflows:
 
 Run from the repository root with **your owner credentials**. Variables to export first:
 `AWS_REGION_PRIMARY=us-east-2`, `AWS_REGION_SECONDARY=us-west-2`, `AWS_REGION_GLOBAL=us-east-1`,
-`API_DOMAIN_NAME=api.example.com`. The protected routes need a Cognito **ID token** of a demo user (`bank-operator` or
+`API_DOMAIN_NAME=api.drdemo.nube-segura.com`. The protected routes need a Cognito **ID token** of a demo user (`bank-operator` or
 `dashboard-viewer`, created by `.github/workflows-local/provision-users/provision_users.py`): export it as `COGNITO_ID_TOKEN`. It is
 valid for 15 minutes, so get a fresh one before each validation (sign in to the banking app, or call Cognito `InitiateAuth` with
 `USER_PASSWORD_AUTH` against the bank app client; never paste a password or token into a shared log). `45-consistency.sh` requires it;
@@ -124,7 +124,7 @@ runner `.github/workflows-local/failover.sh` does it for you.
 | `10-simulate-outage.sh --undo`, `60-restore.sh` | type `unfence-standalone <region>` or set `FORCE_UNFENCE` to that phrase | Lift the fence on a cluster that is **not** a member of the global cluster (it may be writable: split brain) |
 | `20-promote.sh`, `50-failback-promote.sh` | `--yes` | Skip the y/N question of a planned switchover |
 | `10-simulate-outage.sh --undo`, `60-restore.sh` | `RESERVED_CONCURRENCY=<n>` | Restore a specific reservation instead of removing it (the template sets none) |
-| `30-switch-traffic.sh`, `60-restore.sh` | `CFN_EXEC_ROLE_ARN` | Pass the CloudFormation execution role (`--role-arn`) when updating the dns stack (the `failover` workflow reads it from the global bootstrap stack) |
+| `30-switch-traffic.sh`, `60-restore.sh` | `CFN_EXEC_ROLE_ARN` | Pass the CloudFormation execution role (`--role-arn`) when updating the dns stack (the `failover` workflow reads it from the global `bootstrap` stack) |
 | Workflow `simulate-outage`, `action` = `fence` | `confirm` = the region name | Typed confirmation for every fence |
 | Workflow `failover` | `confirm` = `failover` | Typed confirmation for either direction |
 
@@ -132,7 +132,7 @@ runner `.github/workflows-local/failover.sh` does it for you.
 
 ### Measured drill (2026-11-11, current)
 
-One automated planned drill, there and back, on the deployed demo with Cognito authentication (one run, not statistics). Full tables,
+One automated planned drill, there and back, on the deployed demo with Cognito authentication (one run, not statistics). Measured in the previous AWS account (former `prod` environment), not in the dev account. Full tables,
 method and limits: [DR drill test report](dr-test-report.md). Verdict PASS.
 
 | Measure | Observed |
@@ -150,7 +150,7 @@ the 195 s of 2026-10-14 below, which was the total duration of the `failover` wo
 
 ### Observed values (2026-10-14, history)
 
-One planned drill, there and back, on the deployed demo with the **API key** authentication of spec 001 (owner-reported values; one run
+One planned drill, there and back, on the deployed demo with the **API key** authentication of the first version (ADR 0004; owner-reported values; one run
 each, not statistics). They are kept as history and were measured with a different metric (total workflow time); the current values are above.
 
 | Step | Observed |
@@ -191,7 +191,7 @@ weights), triggered by a person. A health-check-driven version stays out of scop
   reads the live roles from `describe-global-clusters` and never assumes.
 - Each script prints the account (masked), the regions and timestamped actions (UTC). `--help` prints its header,
   which documents its undo. `--dry-run` calls no AWS API: use it to rehearse.
-- The database stacks (`stk-useast2-drdemo-database-prod`, `stk-uswest2-drdemo-database-prod`) are **never redeployed
+- The database stacks (`stk-useast2-drdemo-database-dev`, `stk-uswest2-drdemo-database-dev`) are **never redeployed
   during or after a drill**. RDS swaps the roles; CloudFormation will show the pre-swap roles (drift) by design
   ([ADR 0005](adr/0005-database-stacks-not-redeployed-during-drills.md)). `scripts/deploy.sh` refuses to touch them
   while the roles are swapped.
@@ -204,16 +204,16 @@ weights), triggered by a person. A health-check-driven version stays out of scop
   writer discards it on the first error and retries once on a fresh connection, and `database_role` is always read on a
   fresh one ([ADR 0013](adr/0013-connection-discard-and-single-retry.md)); the first request after a promotion can be a
   little slower, but it should not report a stale role.
-- Deployment notes that matter during a drill: the global bootstrap stack is never touched by the deploy or destroy workflows (it is applied
-  by hand with a change set and deleted with the local `scripts/destroy-bootstrap.sh`, [ADR 0016](adr/0016-organization-github-role-and-account-baseline.md)); `templates/bootstrap.yaml` is under the
-  51,200 byte inline limit of CloudFormation, and `scripts/deploy.sh` sends any larger template through the artifact bucket of its region.
+- Deployment notes that matter during a drill: the global `zone` and `bootstrap` stacks are never touched by the deploy or destroy workflows (they are applied
+  by hand and deleted with the local `scripts/destroy-bootstrap.sh`, [ADR 0019](adr/0019-dev-account-environment-and-subzone.md)); the templates of `us-east-1` are sent inline and stay under the
+  51,200 byte limit of CloudFormation, and `scripts/deploy.sh` sends `api.yaml` through the baseline artifact bucket of its region.
 
 ## Step 0. Prerequisites and pre-checks
 
 Prerequisites:
 
 - The demo is deployed and healthy ([README](../README.md#deploy)); the monitoring dashboard works and shows `us-east-2` / `writer`.
-- For the **workflows**: the `prod` Environment variables and the secret `AWS_ROLE_ARN` of the README, and the two demo users in the
+- For the **workflows**: the `dev` Environment variables and the secret `AWS_ROLE_ARN` of the README, and the two demo users in the
   Cognito user pool (provisioned once with `.github/workflows-local/provision-users/provision_users.py`).
 - For the **scripts and the unplanned path**: owner credentials with permission to read RDS, CloudWatch, Lambda and CloudFormation, to call
   `rds:SwitchoverGlobalCluster` / `rds:FailoverGlobalCluster`, `lambda:PutFunctionConcurrency` and
@@ -221,7 +221,7 @@ Prerequisites:
 - Tools: AWS CLI v2, `bash` 4+, GNU `date`, `jq`, `curl`.
 - Exported variables: `AWS_REGION_PRIMARY`, `AWS_REGION_SECONDARY`, `AWS_REGION_GLOBAL`, `API_DOMAIN_NAME` (and `COGNITO_ID_TOKEN` for the
   authenticated checks).
-- Postman imported with `baseUrl` (`https://api.example.com`) and `cognito_id_token` (secret) set; the banking app and the monitoring
+- Postman imported with `baseUrl` (`https://api.drdemo.nube-segura.com`) and `cognito_id_token` (secret) set; the banking app and the monitoring
   dashboard open in two browser tabs, signed in as `bank-operator` and `dashboard-viewer`.
 - A short rehearsal: `bash scripts/dr/00-precheck.sh --dry-run` and the same for the other scripts.
 
@@ -316,7 +316,7 @@ bash scripts/dr/30-switch-traffic.sh
 
 **Expected result.** `goal: send all traffic to us-west-2`, the current and the new weights, `the cluster in us-east-2 is a
 reader of the same global cluster ...` (a detached or unknown old cluster would be fenced first), the CloudFormation
-deploy of `stk-useast1-drdemo-dns-prod`, `dns weights: us-east-2 (record use2)=0  us-west-2 (record usw2)=255`, and
+deploy of `stk-useast1-drdemo-dns-dev`, `dns weights: us-east-2 (record use2)=0  us-west-2 (record usw2)=255`, and
 `done. New requests reach us-west-2 within about 60 s (TTL) plus resolver and keep-alive caching.`
 
 The script refuses to move traffic to a region whose cluster is not the writer; promote first.
@@ -418,7 +418,7 @@ bash scripts/dr/00-precheck.sh
 
 It tries both regions for the global cluster, so it still works with one region down. It will report problems for
 `us-east-2` (exit 1); that is expected. Keep the last baseline (from the pre-check before the outage, if you have it) and
-open CloudWatch in `us-west-2`: the metric `AuroraGlobalDBReplicationLag` of `rdsc-uswest2-drdemo-prod` before the outage
+open CloudWatch in `us-west-2`: the metric `AuroraGlobalDBReplicationLag` of `rdsc-uswest2-drdemo-dev` before the outage
 tells you how many milliseconds of writes the failover could lose. Undo: nothing.
 
 ### U2. Fence the old region and fail over
@@ -477,7 +477,7 @@ The surviving database cannot tell you by itself what it never received. Compare
    `Idempotency-Key`**: if the row was replicated they get `200` with the original record and nothing is duplicated; if
    it was not, it is created in the new primary (with the new region and time).
 3. **Against the old cluster.** When `us-east-2` returns, take a snapshot of the old standalone cluster before touching
-   it (`aws rds create-db-cluster-snapshot --region us-east-2 --db-cluster-identifier rdsc-useast2-drdemo-prod
+   it (`aws rds create-db-cluster-snapshot --region us-east-2 --db-cluster-identifier rdsc-useast2-drdemo-dev
    --db-cluster-snapshot-identifier drdemo-before-rebuild`), restore it to a temporary cluster, and compare transaction ids
    with the new primary. Missing rows can be re-inserted through the API. This is manual work and was never run.
 4. **Bound.** `AuroraGlobalDBReplicationLag` (and `AuroraGlobalDBRPOLag`) before the outage bounds the time window of lost writes.
@@ -496,7 +496,7 @@ when you promoted, run `bash scripts/dr/10-simulate-outage.sh` as soon as it ans
 
 ### Why the master secret is lost with the region
 
-The Aurora master password is a Secrets Manager secret **in the primary region only** (`us-east-2`, `sm-useast2-drdemo-master-prod-<suffix>`,
+The Aurora master password is a Secrets Manager secret **in the primary region only** (`us-east-2`, `sm-useast2-drdemo-master-dev-<suffix>`,
 generated by the database stack because RDS cannot manage the master password of a global database). A secondary cluster has no secret of its own. When `us-east-2` is lost, the secret is lost or
 unreachable with it, and the promoted cluster in `us-west-2` has no master secret in its own region. Consequences:
 
@@ -505,7 +505,7 @@ unreachable with it, and the promoted cluster in `us-west-2` has no master secre
 - The only users of the master credentials are the one-time schema bootstrap (already done and replicated) and manual
   administration. `scripts/deploy.sh` skips the schema step when the roles are swapped.
 - If you need master access in `us-west-2`, set a new master password on the promoted cluster (for example
-  `aws rds modify-db-cluster --region us-west-2 --db-cluster-identifier rdsc-uswest2-drdemo-prod --master-user-password
+  `aws rds modify-db-cluster --region us-west-2 --db-cluster-identifier rdsc-uswest2-drdemo-dev --master-user-password
   '<new password>' --apply-immediately`). Whether RDS accepts this on a former secondary was not verified, and RDS-managed master
   secrets are not available for global databases; check the RDS documentation first.
   Do not put the password in the repository.
@@ -527,25 +527,25 @@ creates a billable cluster (about USD 6.40 per day, unverified estimate). Do it 
 after the region is healthy and while its functions are still fenced.
 
 1. **Keep evidence** (section U5, item 3): snapshot the old standalone cluster and reconcile data first.
-2. **Free the identifiers.** The scripts and the destroy procedure look for `rdsc-useast2-drdemo-prod` and
-   `rds-useast2-drdemo-prod`, so the rebuilt cluster must reuse those names. This is destructive; confirm you have the
+2. **Free the identifiers.** The scripts and the destroy procedure look for `rdsc-useast2-drdemo-dev` and
+   `rds-useast2-drdemo-dev`, so the rebuilt cluster must reuse those names. This is destructive; confirm you have the
    snapshot first.
 
    ```bash
-   aws rds modify-db-cluster --region us-east-2 --db-cluster-identifier rdsc-useast2-drdemo-prod \
+   aws rds modify-db-cluster --region us-east-2 --db-cluster-identifier rdsc-useast2-drdemo-dev \
      --no-deletion-protection --apply-immediately
-   aws rds delete-db-instance --region us-east-2 --db-instance-identifier rds-useast2-drdemo-prod
-   aws rds delete-db-cluster --region us-east-2 --db-cluster-identifier rdsc-useast2-drdemo-prod --skip-final-snapshot
+   aws rds delete-db-instance --region us-east-2 --db-instance-identifier rds-useast2-drdemo-dev
+   aws rds delete-db-cluster --region us-east-2 --db-cluster-identifier rdsc-useast2-drdemo-dev --skip-final-snapshot
    ```
 
    (Wait for both deletions to finish. If the region lost its data, skip this step.)
 3. **Create the new cluster as a member of the same global cluster.** Reuse the objects the database stack still owns in
-   `us-east-2` (KMS key, subnet group `dbsg-useast2-drdemo-prod`, security group `sgp-useast2-drdemo-db-prod`, parameter group). Read the values first:
+   `us-east-2` (KMS key, subnet group `dbsg-useast2-drdemo-dev`, security group `sgp-useast2-drdemo-db-dev`, parameter group). Read the values first:
 
    ```bash
-   aws cloudformation describe-stacks --region us-east-2 --stack-name stk-useast2-drdemo-database-prod \
+   aws cloudformation describe-stacks --region us-east-2 --stack-name stk-useast2-drdemo-database-dev \
      --query "Stacks[0].Outputs[?OutputKey=='KmsKeyArn'].OutputValue" --output text
-   aws cloudformation describe-stack-resource --region us-east-2 --stack-name stk-useast2-drdemo-database-prod \
+   aws cloudformation describe-stack-resource --region us-east-2 --stack-name stk-useast2-drdemo-database-dev \
      --logical-resource-id DbSecurityGroup --query StackResourceDetail.PhysicalResourceId --output text
    ```
 
@@ -553,24 +553,24 @@ after the region is healthy and while its functions are still fenced.
    the five mandatory ones; no master user or password, because a secondary inherits them):
 
    ```bash
-   aws rds create-db-cluster --region us-east-2 --db-cluster-identifier rdsc-useast2-drdemo-prod \
+   aws rds create-db-cluster --region us-east-2 --db-cluster-identifier rdsc-useast2-drdemo-dev \
      --engine aurora-postgresql --engine-version 16.15 \
-     --global-cluster-identifier rdsg-useast2-drdemo-prod --source-region us-west-2 \
+     --global-cluster-identifier rdsg-useast2-drdemo-dev --source-region us-west-2 \
      --storage-encrypted --kms-key-id <KmsKeyArn of the us-east-2 database stack> \
-     --db-subnet-group-name dbsg-useast2-drdemo-prod --vpc-security-group-ids <DbSecurityGroup id> \
-     --db-cluster-parameter-group-name dbpg-useast2-drdemo-cluster-prod \
+     --db-subnet-group-name dbsg-useast2-drdemo-dev --vpc-security-group-ids <DbSecurityGroup id> \
+     --db-cluster-parameter-group-name dbpg-useast2-drdemo-cluster-dev \
      --enable-iam-database-authentication --backup-retention-period 1 --copy-tags-to-snapshot \
      --enable-cloudwatch-logs-exports postgresql --deletion-protection \
      --tags Key=team-owner,Value=nube-segura Key=project-name,Value=aws-multi-region-aurora-failover-active-passive Key=app-name,Value=dr-demo \
-            Key=repo-name,Value=aws-multi-region-aurora-failover-active-passive Key=env-type,Value=prod
-   aws rds create-db-instance --region us-east-2 --db-instance-identifier rds-useast2-drdemo-prod \
-     --db-cluster-identifier rdsc-useast2-drdemo-prod --db-instance-class db.r6g.large --engine aurora-postgresql \
-     --db-subnet-group-name dbsg-useast2-drdemo-prod --no-publicly-accessible --no-enable-performance-insights \
+            Key=repo-name,Value=aws-multi-region-aurora-failover-active-passive Key=env-type,Value=dev
+   aws rds create-db-instance --region us-east-2 --db-instance-identifier rds-useast2-drdemo-dev \
+     --db-cluster-identifier rdsc-useast2-drdemo-dev --db-instance-class db.r6g.large --engine aurora-postgresql \
+     --db-subnet-group-name dbsg-useast2-drdemo-dev --no-publicly-accessible --no-enable-performance-insights \
      --tags Key=team-owner,Value=nube-segura Key=project-name,Value=aws-multi-region-aurora-failover-active-passive Key=app-name,Value=dr-demo \
-            Key=repo-name,Value=aws-multi-region-aurora-failover-active-passive Key=env-type,Value=prod
+            Key=repo-name,Value=aws-multi-region-aurora-failover-active-passive Key=env-type,Value=dev
    ```
 
-   If the global cluster identifier is not `rdsg-useast2-drdemo-prod`, use the one printed by U2 (`aws rds
+   If the global cluster identifier is not `rdsg-useast2-drdemo-dev`, use the one printed by U2 (`aws rds
    describe-global-clusters --region us-west-2`).
 4. **Wait for the initial copy.** `aws rds describe-global-clusters --region us-west-2 --global-cluster-identifier
    <global cluster id> --query 'GlobalClusters[0].GlobalClusterMembers'` must list both clusters, the new one with
@@ -581,9 +581,9 @@ after the region is healthy and while its functions are still fenced.
    Read the new id and update the api stack of `us-east-2` keeping every other parameter:
 
    ```bash
-   aws rds describe-db-clusters --region us-east-2 --db-cluster-identifier rdsc-useast2-drdemo-prod \
+   aws rds describe-db-clusters --region us-east-2 --db-cluster-identifier rdsc-useast2-drdemo-dev \
      --query 'DBClusters[0].[DbClusterResourceId,Endpoint]' --output text
-   aws cloudformation update-stack --region us-east-2 --stack-name stk-useast2-drdemo-api-prod --use-previous-template \
+   aws cloudformation update-stack --region us-east-2 --stack-name stk-useast2-drdemo-api-dev --use-previous-template \
      --capabilities CAPABILITY_NAMED_IAM CAPABILITY_AUTO_EXPAND \
      --parameters ParameterKey=DbClusterResourceId,ParameterValue=<new resource id> \
        ParameterKey=EnvType,UsePreviousValue=true ParameterKey=ApiDomainName,UsePreviousValue=true \
@@ -629,12 +629,12 @@ and you destroy everything at the end.
 - `10-simulate-outage.sh` is the simulation of the drill **and** the fence used after an unplanned failover (same
   mechanism, reserved concurrency 0). The name says "simulate"; in U2 and U6 its effect is the fence.
 - From a workstation, updating the dns stack (`30-switch-traffic.sh`, `60-restore.sh`) needs your owner credentials. The `failover`
-  workflow does it with the organization role. `CFN_EXEC_ROLE_ARN` only chooses the role CloudFormation uses for the change.
+  workflow does it with the account baseline deploy role. `CFN_EXEC_ROLE_ARN` only chooses the role CloudFormation uses for the change.
 - The workflows run a planned switchover only. A real outage (unplanned) is always a manual step from this runbook.
-- The shared concurrency group `drdemo-prod-infrastructure` can silently replace a queued run with a newer pending one.
+- The shared concurrency group `drdemo-dev-infrastructure` can silently replace a queued run with a newer pending one.
 - Replaying an `Idempotency-Key` with a different payload returns the original record (`200`); the API reports no conflict.
   Keep this in mind when resubmitting after a data gap (U5, item 2).
-- The scripts assume the environment `prod`.
+- The scripts assume the environment `dev`.
 - The unplanned path, U5 and U7 were never run on AWS. The planned path was run by hand before Cognito (2026-10-14) and once with the automated runner after it (2026-11-11); see [Observed values](#observed-values).
 - The `failover` workflow cannot prove the ledger by itself: it holds no Cognito token, so the probe deposit and `45-consistency.sh` are
   skipped there. Run `45-consistency.sh` with `COGNITO_ID_TOKEN` after each move.

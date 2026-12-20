@@ -7,7 +7,7 @@
 #   - The account id is printed masked; secrets are never printed.
 #   - Needs bash 4+ (associative arrays) and GNU date (Linux, Git Bash).
 #
-# Names follow <acronym>-<region without dashes>-drdemo-<descriptor>-prod (design constraints C01, C02).
+# Names follow <acronym>-<region without dashes>-drdemo-<descriptor>-dev.
 # shellcheck shell=bash
 
 if [[ -n "${DRDEMO_COMMON_LOADED:-}" ]]; then
@@ -20,9 +20,9 @@ if [[ -z "${REPO_ROOT:-}" ]]; then
   readonly REPO_ROOT
 fi
 if [[ -z "${ENV_TYPE:-}" ]]; then
-  readonly ENV_TYPE="prod"
+  readonly ENV_TYPE="dev"
 fi
-readonly PARAMS_FILE="${REPO_ROOT}/parameters/prod.json"
+readonly PARAMS_FILE="${REPO_ROOT}/parameters/dev.json"
 # Mandatory tags (constitution section 4). Security tags live in the templates.
 readonly -a TAGS=(
   "team-owner=nube-segura"
@@ -80,7 +80,7 @@ require_env() {
   if ((${#missing[@]} > 0)); then
     {
       printf '%s ERROR missing required variable(s): %s\n' "$(ts)" "${missing[*]}"
-      printf '  Define them in the GitHub Environment "prod" (variables or secrets, see the header of\n'
+      printf '  Define them in the GitHub Environment "dev" (variables or secrets, see the header of\n'
       printf '  .github/workflows/deploy.yml) or export them in your shell before running this script.\n'
     } >&2
     exit 2
@@ -112,7 +112,7 @@ validate_zone() {
 }
 
 # ---------------------------------------------------------------------------------------------
-# Cognito parameters in SSM Parameter Store (spec 002)
+# Cognito parameters in SSM Parameter Store
 # ---------------------------------------------------------------------------------------------
 # read_cognito_ssm REGION PARAM_KEY
 # Reads /drdemo/<ENV_TYPE>/cognito/<PARAM_KEY> in REGION. In dry-run mode returns a placeholder.
@@ -181,6 +181,44 @@ cluster_identifier() { printf 'rdsc-%s-drdemo-%s' "$(region_code "$1")" "${ENV_T
 cluster_arn() { printf 'arn:aws:rds:%s:%s:cluster:%s' "$1" "${ACCOUNT_ID}" "$(cluster_identifier "$1")"; }
 function_name() { printf 'fnc-%s-drdemo-%s-%s' "$(region_code "$1")" "$2" "${ENV_TYPE}"; }                   # region descriptor
 bucket_name() { printf 'bckt-%s-drdemo-%s-%s-%s' "$(region_code "$1")" "$2" "${ACCOUNT_ID}" "${ENV_TYPE}"; } # region kind
+
+# Name of the SAM artifact bucket that the account baseline provides in each region. This project never creates it.
+# SAM uploads under the prefix <stack name>, so the objects of this project are easy to find and to delete.
+baseline_bucket() { printf 'bckt-addons-sam-artifacts-org-%s-%s-an' "${ACCOUNT_ID}" "$1"; } # region
+
+# check_baseline_buckets REGION... ; read-only: stops when a baseline artifact bucket cannot be reached.
+check_baseline_buckets() {
+  local region bucket
+  for region in "$@"; do
+    bucket="$(baseline_bucket "${region}")"
+    if is_dry_run; then
+      log "[dry-run] would check the baseline artifact bucket ${bucket} (SAM prefix: the stack name)"
+    elif aws s3api head-bucket --bucket "${bucket}" --region "${region}" >/dev/null 2>&1; then
+      log "baseline artifact bucket reachable in ${region} ($(sanitize <<<"${bucket}"))"
+    else
+      die "the baseline artifact bucket of ${region} is not reachable. It comes from the account baseline (repository nubesegura-accounts-baseline), not from this project: ask for it there."
+    fi
+  done
+}
+
+# check_zone_delegation ; read-only: the public DNS must send the subzone to the name servers of the hosted zone
+# HOSTED_ZONE_ID, otherwise the certificate validation of the api step would wait for nothing.
+check_zone_delegation() {
+  if is_dry_run; then
+    log "[dry-run] would check that the public DNS delegates the zone of HOSTED_ZONE_ID to its name servers"
+    return 0
+  fi
+  local name expected actual
+  name="$(aws route53 get-hosted-zone --id "${HOSTED_ZONE_ID}" --query 'HostedZone.Name' --output text)" ||
+    die "cannot read the hosted zone ${HOSTED_ZONE_ID}"
+  name="${name%.}"
+  expected="$(aws route53 get-hosted-zone --id "${HOSTED_ZONE_ID}" --query 'DelegationSet.NameServers' --output text | tr '\t' '\n' | sed 's/\.$//' | sort)"
+  actual="$(dig +short NS "${name}" | sed 's/\.$//' | sort)"
+  if [[ -z "${expected}" || "${expected}" != "${actual}" ]]; then
+    die "the public DNS does not delegate ${name} to the name servers of the hosted zone. Add the NS record in the parent zone (see the README, step 'Delegate the subzone') and wait until 'dig NS ${name}' shows the four name servers."
+  fi
+  log "delegation of ${name} verified"
+}
 
 # ---------------------------------------------------------------------------------------------
 # AWS call wrappers
@@ -321,7 +359,7 @@ run_parallel() {
 }
 
 # ---------------------------------------------------------------------------------------------
-# Parameters from parameters/prod.json (nested object by role)
+# Parameters from parameters/dev.json (nested object by role)
 # ---------------------------------------------------------------------------------------------
 # load_params ASSOC_ARRAY_NAME JQ_EXPRESSION ; the expression must yield an object of strings.
 load_params() {
@@ -347,10 +385,11 @@ params_to_overrides() {
 # S3
 # ---------------------------------------------------------------------------------------------
 # Delete every object version and delete marker, then the bucket is ready for stack deletion.
-empty_bucket() { # region bucket
-  local region="$1" bucket="$2" listing payload count total=0
+# With a prefix only the objects whose key starts with it are deleted (the bucket itself is never deleted here).
+empty_bucket() { # region bucket [prefix]
+  local region="$1" bucket="$2" prefix="${3:-}" listing payload count total=0
   if is_dry_run; then
-    log "[dry-run] empty all versions and delete markers of s3://${bucket}"
+    log "[dry-run] empty all versions and delete markers of s3://${bucket}/${prefix}"
     return 0
   fi
   if ! aws s3api head-bucket --region "${region}" --bucket "${bucket}" >/dev/null 2>&1; then
@@ -360,7 +399,7 @@ empty_bucket() { # region bucket
   local work
   work="$(mktemp -d)"
   while :; do
-    listing="$(aws s3api list-object-versions --region "${region}" --bucket "${bucket}" --max-items 1000 --output json)"
+    listing="$(aws s3api list-object-versions --region "${region}" --bucket "${bucket}" --prefix "${prefix}" --max-items 1000 --output json)"
     payload="$(jq -c '{Objects: ([(.Versions // [])[], (.DeleteMarkers // [])[]] | map({Key: .Key, VersionId: .VersionId})), Quiet: true}' <<<"${listing}")"
     count="$(jq '.Objects | length' <<<"${payload}")"
     ((count > 0)) || break

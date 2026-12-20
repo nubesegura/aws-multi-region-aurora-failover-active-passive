@@ -6,10 +6,8 @@ Description: >-
   HTTPS-only viewers.
 
 # Naming: <acronym>-<region>-drdemo-<descriptor>-<env>; the region segment is the region without dashes.
-# Accepted deviations (security design review, section 4):
-#   D08 default *.cloudfront.net certificate, D09 no CloudFront or S3 access logs,
-#   D10 no geo restriction, D11 SSE-S3 on the public-assets bucket, D21 no Macie statement or AWS Backup.
-#   G7 no AWS WAF on the distributions (owner decision 2026-11-10).
+# Left out on purpose for this demo: the default *.cloudfront.net certificate, CloudFront and S3 access logs, a geo
+# restriction, SSE-KMS on the public-assets bucket (SSE-S3 is used), Macie, AWS Backup and AWS WAF on the distributions.
 
 Parameters:
   ApiDomainName:
@@ -21,7 +19,7 @@ Parameters:
     Type: String
     Description: Environment tier (env-type tag and last segment of every name).
     AllowedValues: [dev, prod]
-    Default: prod
+    Default: dev
   ReplicaRegion:
     Type: String
     Description: Standby region of the Cognito replica (used in the CSP connect-src directive).
@@ -36,8 +34,8 @@ Resources:
   DashboardBucket:
     Type: AWS::S3::Bucket
     # Checkov skips (inline justification, project decisions recorded in the design review):
-    #   CKV_AWS_18  S3 access logging: D09, bucket holds only public static files reproducible from Git.
-    #   CKV_AWS_145 SSE-KMS: D11 / s3.md "Documented exception: SSE-S3 for static website buckets"
+    #   CKV_AWS_18  S3 access logging: none, bucket holds only public static files reproducible from Git.
+    #   CKV_AWS_145 SSE-KMS: SSE-S3 is used on purpose for static website buckets
     #               (public assets only; KMS behind OAC would add key policy and per-request cost).
     #   CKV2_AWS_62 Event notifications: no consumer of bucket events exists in this design.
     #   CKV_AWS_144 Cross-region replication: content is reproducible from Git; the edge is single-region (us-east-2).
@@ -45,9 +43,9 @@ Resources:
       checkov:
         skip:
           - id: CKV_AWS_18
-            comment: "D09 - no access logs; bucket only holds public static files reproducible from Git"
+            comment: "No access logs; bucket only holds public static files reproducible from Git"
           - id: CKV_AWS_145
-            comment: "D11 - SSE-S3 documented exception for static website buckets (s3.md)"
+            comment: "SSE-S3 documented exception for static website buckets"
           - id: CKV2_AWS_62
             comment: "No consumer of bucket events in this design"
           - id: CKV_AWS_144
@@ -71,7 +69,7 @@ Resources:
           - ObjectOwnership: BucketOwnerEnforced
       VersioningConfiguration:
         Status: Enabled
-      # SSE-S3 exception (D11): public assets only, no uploads by users. See s3.md.
+      # SSE-S3 exception: public assets only, no uploads by users.
       BucketEncryption:
         ServerSideEncryptionConfiguration:
           - ServerSideEncryptionByDefault:
@@ -183,24 +181,24 @@ Resources:
 
   Distribution:
     Type: AWS::CloudFront::Distribution
-    # No WAF WebACL is attached (G7, owner decision 2026-11-10).
+    # No WAF WebACL is attached (owner decision 2026-11-10).
     # Checkov skips (accepted deviations in the design review):
-    #   CKV_AWS_86  Access logging: D09.
-    #   CKV_AWS_174 TLS floor: D08, the default *.cloudfront.net certificate fixes the floor at TLSv1;
-    #               a custom domain plus ACM certificate would allow TLSv1.2_2021 (see Fix in D08).
+    #   CKV_AWS_86  Access logging: none on purpose.
+    #   CKV_AWS_174 TLS floor: the default *.cloudfront.net certificate fixes the floor at TLSv1;
+    #               a custom domain plus ACM certificate would allow TLSv1.2_2021.
     #   CKV_AWS_310 Origin failover: single static origin, reproducible from Git, edge is out of the DR scope.
     #   CKV2_AWS_32 Response headers policy: IS attached (checkov resolves it only for managed policy ids).
     Metadata:
       checkov:
         skip:
           - id: CKV_AWS_86
-            comment: "D09 - no CloudFront access logging (cost and noise, public static content)"
+            comment: "No CloudFront access logging (cost and noise, public static content)"
           - id: CKV_AWS_174
-            comment: "D08 - default CloudFront certificate has a fixed TLSv1 floor; fix is a custom domain"
+            comment: "Default CloudFront certificate has a fixed TLSv1 floor; fix is a custom domain"
           - id: CKV_AWS_310
             comment: "Single static origin reproducible from Git; no origin group needed for the demo"
           - id: CKV_AWS_68
-            comment: "G7 - no WAF for now (owner decision 2026-11-10); mitigated by Cognito authorizer on the API, OAC and strict CSP"
+            comment: "No WAF for now (owner decision 2026-11-10); mitigated by Cognito authorizer on the API, OAC and strict CSP"
     Properties:
       DistributionConfig:
         Enabled: true
@@ -231,11 +229,11 @@ Resources:
           - { ErrorCode: 502, ResponseCode: 502, ResponsePagePath: /error.html, ErrorCachingMinTTL: 10 }
           - { ErrorCode: 503, ResponseCode: 503, ResponsePagePath: /error.html, ErrorCachingMinTTL: 10 }
           - { ErrorCode: 504, ResponseCode: 504, ResponsePagePath: /error.html, ErrorCachingMinTTL: 10 }
-        # D08: default certificate. With it CloudFront fixes the viewer TLS floor at TLSv1 and
+        # Default certificate. With it CloudFront fixes the viewer TLS floor at TLSv1 and
         # MinimumProtocolVersion cannot be raised; switch to an ACM certificate (TLSv1.2_2021) with a custom domain.
         ViewerCertificate:
           CloudFrontDefaultCertificate: true
-        # D10: no geographic restriction (presenter location unknown).
+        # No geographic restriction (presenter location unknown).
         Restrictions:
           GeoRestriction:
             RestrictionType: none
@@ -254,17 +252,17 @@ Resources:
   BankBucket:
     Type: AWS::S3::Bucket
     # Checkov skips (same justification as DashboardBucket):
-    #   CKV_AWS_18  S3 access logging: D09, bucket holds only public static files reproducible from Git.
-    #   CKV_AWS_145 SSE-KMS: D11 / s3.md "Documented exception: SSE-S3 for static website buckets".
+    #   CKV_AWS_18  S3 access logging: none, bucket holds only public static files reproducible from Git.
+    #   CKV_AWS_145 SSE-KMS: SSE-S3 is used on purpose for static website buckets.
     #   CKV2_AWS_62 Event notifications: no consumer of bucket events exists in this design.
     #   CKV_AWS_144 Cross-region replication: content is reproducible from Git; the edge is single-region (us-east-2).
     Metadata:
       checkov:
         skip:
           - id: CKV_AWS_18
-            comment: "D09 - no access logs; bucket only holds public static files reproducible from Git"
+            comment: "No access logs; bucket only holds public static files reproducible from Git"
           - id: CKV_AWS_145
-            comment: "D11 - SSE-S3 documented exception for static website buckets (s3.md)"
+            comment: "SSE-S3 documented exception for static website buckets"
           - id: CKV2_AWS_62
             comment: "No consumer of bucket events in this design"
           - id: CKV_AWS_144
@@ -288,7 +286,7 @@ Resources:
           - ObjectOwnership: BucketOwnerEnforced
       VersioningConfiguration:
         Status: Enabled
-      # SSE-S3 exception (D11): public assets only, no uploads by users. See s3.md.
+      # SSE-S3 exception: public assets only, no uploads by users.
       BucketEncryption:
         ServerSideEncryptionConfiguration:
           - ServerSideEncryptionByDefault:
@@ -343,23 +341,23 @@ Resources:
 
   BankDistribution:
     Type: AWS::CloudFront::Distribution
-    # No WAF WebACL is attached (G7, owner decision 2026-11-10).
+    # No WAF WebACL is attached (owner decision 2026-11-10).
     # Checkov skips (same accepted deviations as Distribution):
-    #   CKV_AWS_86  Access logging: D09.
-    #   CKV_AWS_174 TLS floor: D08, the default *.cloudfront.net certificate fixes the floor at TLSv1.
+    #   CKV_AWS_86  Access logging: none on purpose.
+    #   CKV_AWS_174 TLS floor: the default *.cloudfront.net certificate fixes the floor at TLSv1.
     #   CKV_AWS_310 Origin failover: single static origin, reproducible from Git, edge is out of the DR scope.
     #   CKV2_AWS_32 Response headers policy: IS attached (checkov resolves it only for managed policy ids).
     Metadata:
       checkov:
         skip:
           - id: CKV_AWS_86
-            comment: "D09 - no CloudFront access logging (cost and noise, public static content)"
+            comment: "No CloudFront access logging (cost and noise, public static content)"
           - id: CKV_AWS_174
-            comment: "D08 - default CloudFront certificate has a fixed TLSv1 floor; fix is a custom domain"
+            comment: "Default CloudFront certificate has a fixed TLSv1 floor; fix is a custom domain"
           - id: CKV_AWS_310
             comment: "Single static origin reproducible from Git; no origin group needed for the demo"
           - id: CKV_AWS_68
-            comment: "G7 - no WAF for now (owner decision 2026-11-10); mitigated by Cognito authorizer on the API, OAC and strict CSP"
+            comment: "No WAF for now (owner decision 2026-11-10); mitigated by Cognito authorizer on the API, OAC and strict CSP"
     Properties:
       DistributionConfig:
         Enabled: true
@@ -390,10 +388,10 @@ Resources:
           - { ErrorCode: 502, ResponseCode: 502, ResponsePagePath: /error.html, ErrorCachingMinTTL: 10 }
           - { ErrorCode: 503, ResponseCode: 503, ResponsePagePath: /error.html, ErrorCachingMinTTL: 10 }
           - { ErrorCode: 504, ResponseCode: 504, ResponsePagePath: /error.html, ErrorCachingMinTTL: 10 }
-        # D08: default certificate (viewer TLS floor fixed at TLSv1 by CloudFront).
+        # Default certificate (viewer TLS floor fixed at TLSv1 by CloudFront).
         ViewerCertificate:
           CloudFrontDefaultCertificate: true
-        # D10: no geographic restriction (presenter location unknown).
+        # No geographic restriction (presenter location unknown).
         Restrictions:
           GeoRestriction:
             RestrictionType: none

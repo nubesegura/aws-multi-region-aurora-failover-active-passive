@@ -1,4 +1,4 @@
-# CI of the DR demo (requirement 8.1). Runs on every push and pull request; it never deploys and needs no AWS access.
+# CI of the DR demo. Runs on every push and pull request; it never deploys and needs no AWS access.
 # The commands are the same ones a developer runs locally (src/backend/README.md and the scripts under scripts/).
 name: ci
 
@@ -132,8 +132,8 @@ jobs:
           AWS_DEFAULT_REGION: us-east-2 # sam validate needs a region name; no AWS call is made
           SAM_CLI_TELEMETRY: "0"
         run: |
-          sam validate --lint --config-env prod-api
-          sam validate --lint --config-env prod-database
+          sam validate --lint --config-env api
+          sam validate --lint --config-env database
       - name: Install the pinned checkov in its own environment (its boto3 pin conflicts with aws-sam-cli)
         run: |
           python -m venv "${RUNNER_TEMP}/checkov"
@@ -142,7 +142,7 @@ jobs:
         run: |
           "${RUNNER_TEMP}/checkov/bin/checkov" -d templates --framework cloudformation --compact --quiet
           "${RUNNER_TEMP}/checkov/bin/checkov" -d .github/workflows --framework github_actions --compact --quiet
-      - name: No internet gateway, NAT, address, endpoint or peering anywhere (design C32)
+      - name: No internet gateway, NAT, address, endpoint or peering anywhere
         run: |
           if grep -nE 'AWS::EC2::(InternetGateway|NatGateway|EIP|VPCEndpoint|VPCPeeringConnection|VPCGatewayAttachment)' templates/*.yaml; then
             echo "::error::a template declares a forbidden network resource (see the matches above)"
@@ -209,6 +209,8 @@ jobs:
         run: bash scripts/tests/test-lag-gate.sh
       - name: run_parallel (jobs at the same time, labelled output, failures reported)
         run: bash scripts/tests/test-run-parallel.sh
+      - name: Templates of us-east-1 stay under the 51,200 byte inline limit
+        run: bash scripts/tests/test-template-size.sh
       - name: No workflow forces a gate (no --force, --unplanned or FORCE_UNFENCE)
         run: |
           # ci.yml is excluded: it only names the flags in this check.

@@ -453,7 +453,7 @@ def test_the_command_reports_the_written_files_or_the_error(tmp_path: Path) -> N
         "AWS_REGION_PRIMARY": "us-east-2",
         "AWS_REGION_SECONDARY": "us-west-2",
         "AWS_REGION_GLOBAL": "us-east-1",
-        "ENV_TYPE": "prod",
+        "ENV_TYPE": "dev",
     }
     out, err = io.StringIO(), io.StringIO()
     assert formal_report_command(folders, root, out, err, runner, environ) == 0
@@ -598,7 +598,7 @@ def test_the_command_guard_uses_the_settings_secrets_or_warns(tmp_path: Path) ->
         "AWS_REGION_PRIMARY": "us-east-2",
         "AWS_REGION_SECONDARY": "us-west-2",
         "AWS_REGION_GLOBAL": "us-east-1",
-        "ENV_TYPE": "prod",
+        "ENV_TYPE": "dev",
     }
     out, err = io.StringIO(), io.StringIO()
     assert formal_report_command(folders, root, out, err, runner, environ) == 2

@@ -2,16 +2,16 @@
 # test-deploy-cognito.sh - Offline verification of Cognito multi-region deployment, API parameter passing,
 # teardown sequence, and local workflow runners against stubbed AWS and SAM CLIs (no network, no AWS calls).
 #
-# Asserts (task 3.2):
+# Asserts:
 #   1. scripts/deploy.sh step order includes cognito before api.
 #   2. scripts/deploy.sh --steps cognito deploys in two passes: the primary stack in AWS_REGION_PRIMARY (us-east-2)
 #      with EnableReplica=false, the replica-side stack in AWS_REGION_SECONDARY (us-west-2) with EnableReplica=false
 #      (KMS ReplicaKey), the primary with EnableReplica=true, the replica side with EnableReplica=true, and finally the
-#      primary with UserPoolDeletionProtection=ACTIVE; PrimaryKeyArn, PrimaryUserPoolId, BankClientId and
+#      primary with UserPoolDeletionProtection=INACTIVE (the value of parameters/dev.json); PrimaryKeyArn, PrimaryUserPoolId, BankClientId and
 #      DashboardClientId come from the primary stack outputs.
-#   3. scripts/deploy.sh --steps api reads /drdemo/prod/cognito/{UserPoolArn,BankClientId,DashboardClientId}
+#   3. scripts/deploy.sh --steps api reads /drdemo/dev/cognito/{UserPoolArn,BankClientId,DashboardClientId}
 #      from SSM (us-east-2 for the us-east-2 API; us-west-2 for the us-west-2 API) and passes them to sam deploy,
-#      and NEVER reads /drdemo/prod/api-key or passes ApiKeyValue.
+#      and NEVER reads /drdemo/dev/api-key or passes ApiKeyValue.
 #   4. scripts/destroy.sh --steps 3 deletes the API stacks before the Cognito stacks, lifts DeletionProtection on
 #      the primary user pool THROUGH A STACK UPDATE (never update-user-pool), deactivates the replica attachment,
 #      deletes the replica Cognito stack before the primary Cognito stack, and only then schedules both retained KMS
@@ -129,8 +129,7 @@ case "$1 $2" in
     elif [[ "$*" == *"OutputKey"* ]]; then
       key="$(grep -oE "OutputKey=='[A-Za-z0-9]+'" <<<"$*" | head -n 1 | cut -d"'" -f2)"
       case "${key}" in
-        CfnExecRoleArn) printf 'arn:aws:iam::123456789012:role/iamr-useast1-drdemo-cfnexec-prod\n' ;;
-        ArtifactBucketName) printf 'bckt-stub-artifacts\n' ;;
+        CfnExecRoleArn) printf 'arn:aws:iam::123456789012:role/iamr-useast1-drdemo-cfnexec-dev\n' ;;
         DistributionDomainName) printf 'mon.example.net\n' ;;
         BankDistributionDomainName) printf 'bank.example.net\n' ;;
         DbClusterEndpoint) printf 'db.example.internal\n' ;;
@@ -148,7 +147,7 @@ case "$1 $2" in
     elif [[ "$*" == *"ParameterKey=='EnableReplica'"* ]]; then
       printf '%s\n' "${STUB_ENABLE_REPLICA:-None}"
     elif [[ "$*" == *"Stacks[0].Parameters"* ]]; then
-      printf '[{"ParameterKey":"EnvType","ParameterValue":"prod"},{"ParameterKey":"PrimaryUserPoolId","ParameterValue":"us-east-2_StubPool123"},{"ParameterKey":"ReplicaAttachmentStatus","ParameterValue":"ACTIVE"}]\n'
+      printf '[{"ParameterKey":"EnvType","ParameterValue":"dev"},{"ParameterKey":"PrimaryUserPoolId","ParameterValue":"us-east-2_StubPool123"},{"ParameterKey":"ReplicaAttachmentStatus","ParameterValue":"ACTIVE"}]\n'
     else
       printf '[]\n'
     fi
@@ -165,14 +164,18 @@ case "$1 $2" in
       [[ "${args[i]}" == "--name" ]] && name="${args[i+1]}"
     done
     case "${name}" in
-      /drdemo/prod/cognito/UserPoolId) printf 'us-east-2_StubPool123\n' ;;
-      /drdemo/prod/cognito/UserPoolArn)
+      /drdemo/dev/cognito/UserPoolId) printf 'us-east-2_StubPool123\n' ;;
+      /drdemo/dev/cognito/UserPoolArn)
         printf 'arn:aws:cognito-idp:%s:123456789012:userpool/us-east-2_StubPool123\n' "${region}"
         ;;
-      /drdemo/prod/cognito/BankClientId) printf 'bankclientstub12345\n' ;;
-      /drdemo/prod/cognito/DashboardClientId) printf 'dashclientstub12345\n' ;;
+      /drdemo/dev/cognito/BankClientId) printf 'bankclientstub12345\n' ;;
+      /drdemo/dev/cognito/DashboardClientId) printf 'dashclientstub12345\n' ;;
       *) echo "stub aws: unexpected ssm parameter ${name}" >&2; exit 254 ;;
     esac
+    ;;
+  "s3api head-bucket") exit 0 ;;
+  "route53 get-hosted-zone")
+    if [[ "$*" == *"HostedZone.Name"* ]]; then printf 'drdemo.example.com.\n'; else printf 'ns-1.example.net.\tns-2.example.net.\n'; fi
     ;;
   "cognito-idp update-user-pool")
     exit 0
@@ -213,7 +216,13 @@ printf 'sam %s\n' "$*" >>"${STUB_DIR}/calls.log"
 exit 0
 STUB
 
-chmod +x "${work}/bin/aws" "${work}/bin/sam"
+# dig stub: the public DNS answers with the name servers of the stub hosted zone (STUB_DIG_EMPTY=1: no delegation)
+cat >"${work}/bin/dig" <<'STUB'
+#!/usr/bin/env bash
+[[ -n "${STUB_DIG_EMPTY:-}" ]] || printf 'ns-2.example.net.\nns-1.example.net.\n'
+STUB
+
+chmod +x "${work}/bin/aws" "${work}/bin/sam" "${work}/bin/dig"
 
 export STUB_DIR="${work}"
 export PATH="${work}/bin:${PATH}"
@@ -251,27 +260,33 @@ trap cleanup_all EXIT
 # 1. deploy.sh --dry-run step order includes cognito before api and never references api-key
 reset_stub
 out="$(bash "${REPO_ROOT}/scripts/deploy.sh" --dry-run 2>&1)"
-expect_has "${out}" "steps: bootstrap edge cognito network db-primary db-secondary schema api dns dashboard" \
+expect_has "${out}" "steps: edge cognito network db-primary db-secondary schema api dns dashboard" \
   "deploy.sh default step order includes cognito before api"
+expect_has "${out}" "would check the baseline artifact bucket bckt-addons-sam-artifacts-org-<account-id>-us-east-2-an" \
+  "deploy.sh --dry-run names the baseline artifact bucket of the primary region"
+expect_has "${out}" "bckt-addons-sam-artifacts-org-<account-id>-us-west-2-an" "deploy.sh --dry-run names the baseline artifact bucket of the secondary region"
+expect_has "${out}" "--s3-bucket bckt-addons-sam-artifacts-org-<account-id>-us-east-2-an --s3-prefix stk-useast2-drdemo-api-dev" \
+  "the api step uses the baseline bucket with the stack name as prefix"
+expect_has "${out}" "would check that the public DNS delegates" "deploy.sh --dry-run checks the subzone delegation"
 if grep -vE '^\[(dashboard|bank)\]' <<<"${out}" | grep -qi "api-key\|ApiKeyValue"; then
   fail "deploy.sh --dry-run still references api-key or ApiKeyValue"
 else
   pass "deploy.sh --dry-run does not reference api-key or ApiKeyValue"
 fi
 
-# 2. deploy.sh --steps cognito (live stubbed): two passes, then deletion protection ACTIVE
+# 2. deploy.sh --steps cognito (live stubbed): two passes, then deletion protection from parameters/dev.json (INACTIVE)
 reset_stub
 out="$(bash "${REPO_ROOT}/scripts/deploy.sh" --steps cognito 2>&1)"
 calls="$(cat "${work}/calls.log")"
-expect_has "${calls}" "aws cloudformation deploy --region us-east-2 --stack-name stk-useast2-drdemo-cognito-prod"   "cognito step deploys primary stack in us-east-2"
-expect_has "${calls}" "aws cloudformation deploy --region us-west-2 --stack-name stk-uswest2-drdemo-cognito-prod"   "cognito step deploys replica stack in us-west-2"
+expect_has "${calls}" "aws cloudformation deploy --region us-east-2 --stack-name stk-useast2-drdemo-cognito-dev"   "cognito step deploys primary stack in us-east-2"
+expect_has "${calls}" "aws cloudformation deploy --region us-west-2 --stack-name stk-uswest2-drdemo-cognito-dev"   "cognito step deploys replica stack in us-west-2"
 expect_has "${calls}" "PrimaryUserPoolId=us-east-2_StubPool123"   "cognito replica stack receives PrimaryUserPoolId from primary stack"
 expect_has "${calls}" "BankClientId=bankclientstub12345"   "cognito replica stack receives BankClientId from primary stack"
 expect_has "${calls}" "DashboardClientId=dashclientstub12345"   "cognito replica stack receives DashboardClientId from primary stack"
 expect_has "${calls}" "PrimaryRegion=us-east-2" "cognito stacks receive PrimaryRegion=us-east-2"
 
-# Sequence of the deploy calls: east(false) -> west(false) -> east(true) -> west(true) -> east(ACTIVE)
-mapfile -t cog_calls < <(grep "cloudformation deploy .*drdemo-cognito-prod" "${work}/calls.log")
+# Sequence of the deploy calls: east(false) -> west(false) -> east(true) -> west(true) -> east(INACTIVE)
+mapfile -t cog_calls < <(grep "cloudformation deploy .*drdemo-cognito-dev" "${work}/calls.log")
 seq_ok=1
 if ((${#cog_calls[@]} != 5)); then
   seq_ok=0
@@ -280,10 +295,10 @@ else
   [[ "${cog_calls[1]}" == *"--region us-west-2"* && "${cog_calls[1]}" == *"EnableReplica=false"* ]] || seq_ok=0
   [[ "${cog_calls[2]}" == *"--region us-east-2"* && "${cog_calls[2]}" == *"EnableReplica=true"* && "${cog_calls[2]}" == *"UserPoolDeletionProtection=INACTIVE"* ]] || seq_ok=0
   [[ "${cog_calls[3]}" == *"--region us-west-2"* && "${cog_calls[3]}" == *"EnableReplica=true"* ]] || seq_ok=0
-  [[ "${cog_calls[4]}" == *"--region us-east-2"* && "${cog_calls[4]}" == *"EnableReplica=true"* && "${cog_calls[4]}" == *"UserPoolDeletionProtection=ACTIVE"* ]] || seq_ok=0
+  [[ "${cog_calls[4]}" == *"--region us-east-2"* && "${cog_calls[4]}" == *"EnableReplica=true"* && "${cog_calls[4]}" == *"UserPoolDeletionProtection=INACTIVE"* ]] || seq_ok=0
 fi
 if ((seq_ok == 1)); then
-  pass "cognito order: east(false) -> west(false, ReplicaKey) -> east(true, replica) -> west(true) -> east(deletion protection ACTIVE)"
+  pass "cognito order: east(false) -> west(false, ReplicaKey) -> east(true, replica) -> west(true) -> east(deletion protection INACTIVE from dev.json)"
 else
   fail "cognito two-pass order wrong (${#cog_calls[@]} deploy calls)"
 fi
@@ -291,20 +306,29 @@ fi
 # 2b. an existing primary stack with EnableReplica=true skips pass 1 (false would delete the replica)
 reset_stub
 STUB_ENABLE_REPLICA=true bash "${REPO_ROOT}/scripts/deploy.sh" --steps cognito >/dev/null 2>&1
-mapfile -t cog_calls < <(grep "cloudformation deploy .*drdemo-cognito-prod" "${work}/calls.log")
-if ((${#cog_calls[@]} == 3)) && ! grep "cloudformation deploy .*drdemo-cognito-prod" "${work}/calls.log" | grep -q "EnableReplica=false"; then
+mapfile -t cog_calls < <(grep "cloudformation deploy .*drdemo-cognito-dev" "${work}/calls.log")
+if ((${#cog_calls[@]} == 3)) && ! grep "cloudformation deploy .*drdemo-cognito-dev" "${work}/calls.log" | grep -q "EnableReplica=false"; then
   pass "cognito step skips pass 1 when the replica is already enabled"
 else
   fail "cognito step must not deploy EnableReplica=false over an enabled replica (${#cog_calls[@]} deploy calls)"
 fi
 
-# 3. deploy.sh --steps api reads regional Cognito SSM parameters and never reads /drdemo/prod/api-key
+# 2b. the deploy stops before any stack when the public DNS does not delegate the subzone
+reset_stub
+if out="$(STUB_DIG_EMPTY=1 bash "${REPO_ROOT}/scripts/deploy.sh" --steps cognito 2>&1)"; then
+  fail "deploy.sh must stop when the subzone is not delegated"
+else
+  expect_has "${out}" "does not delegate" "deploy.sh stops with a message about the delegation"
+fi
+if grep -q "cloudformation deploy" "${work}/calls.log"; then fail "a stack was deployed without the delegation"; else pass "no stack is deployed without the delegation"; fi
+
+# 3. deploy.sh --steps api reads regional Cognito SSM parameters and never reads /drdemo/dev/api-key
 reset_stub
 out="$(bash "${REPO_ROOT}/scripts/deploy.sh" --steps api 2>&1)"
 calls="$(cat "${work}/calls.log")"
-expect_has "${calls}" "ssm get-parameter --region us-east-2 --name /drdemo/prod/cognito/UserPoolArn" \
+expect_has "${calls}" "ssm get-parameter --region us-east-2 --name /drdemo/dev/cognito/UserPoolArn" \
   "api step reads primary UserPoolArn from us-east-2 SSM for us-east-2 API"
-expect_has "${calls}" "ssm get-parameter --region us-west-2 --name /drdemo/prod/cognito/UserPoolArn" \
+expect_has "${calls}" "ssm get-parameter --region us-west-2 --name /drdemo/dev/cognito/UserPoolArn" \
   "api step reads replica UserPoolArn from us-west-2 SSM for us-west-2 API"
 expect_has "${calls}" "CognitoUserPoolArn=arn:aws:cognito-idp:us-east-2:123456789012:userpool/us-east-2_StubPool123" \
   "us-east-2 API receives us-east-2 CognitoUserPoolArn"
@@ -331,22 +355,22 @@ if grep -q "cognito-idp update-user-pool" <<<"${calls}"; then
 else
   pass "destroy never calls cognito-idp update-user-pool"
 fi
-expect_has "${calls}" "cloudformation deploy --region us-east-2 --stack-name stk-useast2-drdemo-cognito-prod" \
+expect_has "${calls}" "cloudformation deploy --region us-east-2 --stack-name stk-useast2-drdemo-cognito-dev" \
   "destroy updates the primary Cognito stack through CloudFormation"
 expect_has "${calls}" "UserPoolDeletionProtection=INACTIVE" "destroy sets UserPoolDeletionProtection=INACTIVE on the stack"
-expect_has "${calls}" "EnvType=prod" "destroy keeps the current stack parameters"
+expect_has "${calls}" "EnvType=dev" "destroy keeps the current stack parameters"
 expect_has "${calls}" "ReplicaAttachmentStatus=INACTIVE" "destroy sets Cognito replica regional attachment to INACTIVE"
-expect_has "${calls}" "cloudformation delete-stack --region us-west-2 --stack-name stk-uswest2-drdemo-cognito-prod" "destroy deletes replica Cognito stack in us-west-2"
-expect_has "${calls}" "cloudformation delete-stack --region us-east-2 --stack-name stk-useast2-drdemo-cognito-prod" "destroy deletes primary Cognito stack in us-east-2"
+expect_has "${calls}" "cloudformation delete-stack --region us-west-2 --stack-name stk-uswest2-drdemo-cognito-dev" "destroy deletes replica Cognito stack in us-west-2"
+expect_has "${calls}" "cloudformation delete-stack --region us-east-2 --stack-name stk-useast2-drdemo-cognito-dev" "destroy deletes primary Cognito stack in us-east-2"
 expect_has "${calls}" "kms schedule-key-deletion --region us-west-2" "destroy schedules replica KMS key deletion"
 expect_has "${calls}" "kms schedule-key-deletion --region us-east-2" "destroy schedules primary KMS key deletion"
 expect_has "${calls}" "--pending-window-in-days 7" "destroy uses the 7-day minimum window"
 
-del_api="$(grep -n "delete-stack.*drdemo-api-prod" "${work}/calls.log" | tail -n 1 | cut -d: -f1)"
-upd_east="$(line_of "deploy --region us-east-2 --stack-name stk-useast2-drdemo-cognito-prod")"
-upd_west="$(line_of "deploy --region us-west-2 --stack-name stk-uswest2-drdemo-cognito-prod")"
-del_west="$(line_of "delete-stack --region us-west-2 --stack-name stk-uswest2-drdemo-cognito-prod")"
-del_east="$(line_of "delete-stack --region us-east-2 --stack-name stk-useast2-drdemo-cognito-prod")"
+del_api="$(grep -n "delete-stack.*drdemo-api-dev" "${work}/calls.log" | tail -n 1 | cut -d: -f1)"
+upd_east="$(line_of "deploy --region us-east-2 --stack-name stk-useast2-drdemo-cognito-dev")"
+upd_west="$(line_of "deploy --region us-west-2 --stack-name stk-uswest2-drdemo-cognito-dev")"
+del_west="$(line_of "delete-stack --region us-west-2 --stack-name stk-uswest2-drdemo-cognito-dev")"
+del_east="$(line_of "delete-stack --region us-east-2 --stack-name stk-useast2-drdemo-cognito-dev")"
 key_west="$(line_of "schedule-key-deletion --region us-west-2")"
 key_east="$(line_of "schedule-key-deletion --region us-east-2")"
 if [[ -n "${del_api}" && -n "${upd_east}" && -n "${upd_west}" && -n "${del_west}" && -n "${del_east}" && -n "${key_west}" && -n "${key_east}" ]] &&
@@ -378,7 +402,7 @@ if grep -q "cloudformation deploy .*cognito" <<<"${calls}"; then
 else
   pass "DELETE_FAILED primary stack is not updated"
 fi
-expect_has "${calls}" "cloudformation delete-stack --region us-east-2 --stack-name stk-useast2-drdemo-cognito-prod" "DELETE_FAILED primary stack is deleted again"
+expect_has "${calls}" "cloudformation delete-stack --region us-east-2 --stack-name stk-useast2-drdemo-cognito-dev" "DELETE_FAILED primary stack is deleted again"
 
 # 4c2. same partial state but the pool protection is still ACTIVE: stop with the manual recovery, never loop
 reset_stub

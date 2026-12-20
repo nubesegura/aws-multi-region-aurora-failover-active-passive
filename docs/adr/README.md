@@ -1,7 +1,7 @@
 # Architecture decision records
 
-Format: context, decision, consequences, alternatives. ADRs 0001 to 0013 are dated 2026-10-04 (updated at the close of spec 001 where the
-implementation differs); 0014 to 0016 are dated 2026-10-14; 0017 and 0018 are dated 2026-11-10 (spec 002). Status "accepted" means decided for this
+Format: context, decision, consequences, alternatives. ADRs 0001 to 0013 are dated 2026-10-04 (updated at the close of the first version where the
+implementation differs); 0014 to 0016 are dated 2026-10-14; 0017 and 0018 are dated 2026-11-10; 0019 is dated 2026-12-18. Status "accepted" means decided for this
 demo; several record accepted risks of a non-production project.
 
 | ADR | Decision |
@@ -24,6 +24,7 @@ demo; several record accepted risks of a non-production project.
 | [0016](0016-organization-github-role-and-account-baseline.md) | Reuse the organization GitHub role; account-wide resources live in the account baseline repository |
 | [0017](0017-cognito-multi-region-replication.md) | Cognito User Pool with Multi-Region Replication and Bearer ID tokens replace the API key; no WAF (accepted risk) |
 | [0018](0018-region-realignment.md) | Cognito primary and edge in `us-east-2`, replica in `us-west-2`; bootstrap and `dns` stay in `us-east-1` |
+| [0019](0019-dev-account-environment-and-subzone.md) | Dev account and `dev` environment, delegated subzone `drdemo.nube-segura.com`, reduced bootstrap, baseline artifact buckets (supersedes parts of 0011 and 0016) |
 
 Other design choices (no NAT or VPC endpoints, a network stack apart from the database, bootstrap and `dns` in `us-east-1`, default CloudFront
 domains for the two sites, deletion protection plus a confirmed destroy, a separate CloudFormation execution role) are described

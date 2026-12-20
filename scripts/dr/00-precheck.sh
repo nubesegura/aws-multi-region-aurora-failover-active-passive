@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 00-precheck.sh - read-only pre-checks before a DR drill (requirement 7.1).
+# 00-precheck.sh - read-only pre-checks before a DR drill.
 #
 # Prints: account (masked) and regions, global cluster members and their LIVE roles, cluster status, replication
 # lag and RPO exposure (CloudWatch), fence state of both regions, current Route 53 weights and, when API_DOMAIN_NAME

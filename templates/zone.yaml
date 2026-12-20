@@ -1,0 +1,50 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  AWS DR demo - public hosted zone of the demo (one-time stack in us-east-1).
+
+# What this template creates, and why:
+#   One public Route 53 hosted zone, drdemo.nube-segura.com, that belongs only to this demo. The ACM certificate
+#   validation records and the weighted API records are written here, so the parent zone nube-segura.com and the
+#   applications it serves are never touched by the demo.
+#
+# One-time manual steps, with the owner's own credentials:
+#   1. Deploy this stack (it is created before templates/bootstrap.yaml, which needs the output HostedZoneId).
+#   2. Delegate the subzone: add one NS record drdemo.nube-segura.com in the parent zone with the four values of the
+#      output NameServers. scripts/deploy.sh stops before the api step until the public DNS answers with them.
+#   At the teardown the NS record is removed from the parent zone first, then scripts/destroy-bootstrap.sh deletes
+#   this stack (no dangling delegation).
+
+Parameters:
+  ZoneName:
+    Type: String
+    Description: Name of the public hosted zone to create (the delegated subzone).
+    AllowedPattern: "^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}$"
+    ConstraintDescription: A lowercase domain name, for example drdemo.example.com.
+    Default: drdemo.nube-segura.com
+  EnvType:
+    Type: String
+    Description: Environment name, used in the env-type tag.
+    AllowedValues: [dev, prod]
+    Default: dev
+
+Resources:
+  HostedZone:
+    Type: AWS::Route53::HostedZone
+    Properties:
+      Name: !Ref ZoneName
+      HostedZoneConfig:
+        Comment: Public zone of the DR demo (delegated subzone), removed at the teardown
+      HostedZoneTags:
+        - { Key: team-owner, Value: nube-segura }
+        - { Key: project-name, Value: aws-multi-region-aurora-failover-active-passive }
+        - { Key: app-name, Value: dr-demo }
+        - { Key: repo-name, Value: aws-multi-region-aurora-failover-active-passive }
+        - { Key: env-type, Value: !Ref EnvType }
+
+Outputs:
+  HostedZoneId:
+    Description: Id of the hosted zone (GitHub variable HOSTED_ZONE_ID and parameter HostedZoneId of the bootstrap stack).
+    Value: !Ref HostedZone
+  NameServers:
+    Description: The four name servers to put in the NS record of the parent zone (comma-separated).
+    Value: !Join [",", !GetAtt HostedZone.NameServers]

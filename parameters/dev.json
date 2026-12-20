@@ -1,7 +1,7 @@
 {
   "network": {
     "Common": {
-      "EnvType": "prod"
+      "EnvType": "dev"
     },
     "Primary": {
       "VpcCidr": "10.40.0.0/24",
@@ -14,14 +14,14 @@
   },
   "database": {
     "Common": {
-      "EnvType": "prod",
+      "EnvType": "dev",
       "DbInstanceClass": "db.r6g.large",
       "EngineVersion": "16.15",
       "DbName": "drdemo",
       "DbMasterUsername": "dbadmin",
-      "DeletionProtection": "true",
+      "DeletionProtection": "false",
       "EnableDataApi": "false",
-      "LogRetentionDays": "30",
+      "LogRetentionDays": "7",
       "AlertEmail": "",
       "KeyAdminRoleArn": "",
       "PreferredMaintenanceWindow": "sun:06:00-sun:06:30"
@@ -35,7 +35,7 @@
   },
   "cognito": {
     "Common": {
-      "EnvType": "prod",
+      "EnvType": "dev",
       "PrimaryRegion": "us-east-2",
       "ReplicaRegion": "us-west-2",
       "EnableReplica": "false",
@@ -54,17 +54,17 @@
   },
   "edge": {
     "Common": {
-      "EnvType": "prod"
+      "EnvType": "dev"
     }
   },
   "api": {
     "Common": {
-      "EnvType": "prod",
+      "EnvType": "dev",
       "DbName": "drdemo",
       "DbWriterUser": "app_writer",
       "DbReaderUser": "app_reader",
       "LogLevel": "INFO",
-      "LogRetentionDays": "30",
+      "LogRetentionDays": "7",
       "ThrottleRate": "20",
       "ThrottleBurst": "40",
       "CognitoUserPoolArn": "",

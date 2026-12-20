@@ -2,6 +2,7 @@
 
 - Status: accepted
 - Date: 2026-10-04
+- Superseded in part by [ADR 0019](0019-dev-account-environment-and-subzone.md): the single environment is now called `dev`. The rest still applies.
 
 ## Context
 

@@ -203,7 +203,7 @@ def _jobs_payload() -> dict[str, Any]:
     return {
         "jobs": [
             {
-                "name": "failover prod",
+                "name": "failover dev",
                 "conclusion": "success",
                 "started_at": "2026-11-11T12:00:10Z",
                 "completed_at": "2026-11-11T12:08:00Z",
@@ -242,7 +242,7 @@ def test_details_parses_the_run_the_jobs_and_the_steps() -> None:
     assert details.started == datetime(2026, 11, 11, 12, 0, 8, tzinfo=UTC)
     assert details.updated == datetime(2026, 11, 11, 12, 8, 1, tzinfo=UTC)
     job = details.jobs[0]
-    assert job.name == "failover prod"
+    assert job.name == "failover dev"
     assert job.steps[0].name.startswith("Group 2")
     assert job.steps[0].started == datetime(2026, 11, 11, 12, 2, 0, tzinfo=UTC)
     assert job.steps[0].completed == datetime(2026, 11, 11, 12, 5, 30, tzinfo=UTC)
@@ -344,9 +344,9 @@ def test_step_log_is_a_read_only_run_view_and_keeps_only_the_named_step() -> Non
     gh = FakeGh()
     output = "\n".join(
         [
-            _log_line("prod", "Group 2 - switchover", "other step line"),
-            _log_line("prod", STEP, "step 3/3: probe movement (deposit of 0.01)"),
-            _log_line("prod", STEP, "  skipped (no COGNITO_ID_TOKEN provided)"),
+            _log_line("dev", "Group 2 - switchover", "other step line"),
+            _log_line("dev", STEP, "step 3/3: probe movement (deposit of 0.01)"),
+            _log_line("dev", STEP, "  skipped (no COGNITO_ID_TOKEN provided)"),
             "a line without tabs",
         ]
     )
@@ -364,9 +364,9 @@ def test_step_log_handles_crlf_and_bom_and_judges_only_the_lines_from_the_header
     gh = FakeGh()
     header = "step 3/3: probe movement (deposit of 0.01)"
     lines = [
-        _log_line("prod", STEP, "step 2/3: arn:aws:iam::123456789012:role/x"),
-        _log_line("prod", STEP, header),
-        _log_line("prod", STEP, "﻿  skipped (no COGNITO_ID_TOKEN provided)"),
+        _log_line("dev", STEP, "step 2/3: arn:aws:iam::123456789012:role/x"),
+        _log_line("dev", STEP, header),
+        _log_line("dev", STEP, "﻿  skipped (no COGNITO_ID_TOKEN provided)"),
     ]
     gh.add("run view", 0, "\r\n".join(lines) + "\r\n")
 
@@ -380,14 +380,14 @@ def test_step_log_handles_crlf_and_bom_and_judges_only_the_lines_from_the_header
 
 def test_step_log_without_the_probe_header_is_empty() -> None:
     gh = FakeGh()
-    gh.add("run view", 0, _log_line("prod", STEP, "step 2/3: deep health"))
+    gh.add("run view", 0, _log_line("dev", STEP, "step 2/3: deep health"))
 
     assert make(gh).step_log(55, STEP) == ""
 
 
 def test_step_log_of_an_unknown_step_is_empty() -> None:
     gh = FakeGh()
-    gh.add("run view", 0, _log_line("prod", "Other", "text"))
+    gh.add("run view", 0, _log_line("dev", "Other", "text"))
 
     assert make(gh).step_log(55, STEP) == ""
 
@@ -409,8 +409,8 @@ def test_step_log_is_refused_by_the_output_guard_before_it_is_returned() -> None
         0,
         "\n".join(
             [
-                _log_line("prod", STEP, "step 3/3: probe movement (deposit of 0.01)"),
-                _log_line("prod", STEP, "arn:aws:iam::123456789012:role/x"),
+                _log_line("dev", STEP, "step 3/3: probe movement (deposit of 0.01)"),
+                _log_line("dev", STEP, "arn:aws:iam::123456789012:role/x"),
             ]
         ),
     )

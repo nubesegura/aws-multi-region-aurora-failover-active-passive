@@ -1,4 +1,4 @@
-"""Criterion 4.7 and assumption A16: the response echoes an allow-listed Origin and nothing else."""
+"""The response echoes an allow-listed Origin and nothing else."""
 
 from typing import Any
 
