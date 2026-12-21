@@ -486,7 +486,10 @@ if want db-primary || want db-secondary; then
   check_engine_and_class
 fi
 check_baseline_buckets "${AWS_REGION_PRIMARY}" "${AWS_REGION_SECONDARY}"
-check_zone_delegation
+# Only the steps that write records in the subzone need the delegation (certificate validation, API and DNS records).
+if want edge || want api || want dns; then
+  check_zone_delegation
+fi
 load_global_context
 
 if want edge && want network; then

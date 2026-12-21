@@ -19,7 +19,7 @@ W, H = 3000, 2330
 d = Diagram("DR demo AWS components", W, H)
 
 d.box("title", 40, 20, 2920, 60,
-      "AWS DR demo - AWS components (prod, one account, active-standby: us-east-2 primary at creation, us-west-2 secondary)",
+      "AWS DR demo - AWS components (dev, one account, active-standby: us-east-2 primary at creation, us-west-2 secondary)",
       fill=NAVY, stroke=NAVY, fcolor="#ffffff", fs=22, valign="middle")
 
 # ---- grid ----------------------------------------------------------------------------------------
@@ -40,11 +40,11 @@ OFF = 1070                           # x offset between the two data regions
 
 # ---- containers -----------------------------------------------------------------------------------
 d.box("acct", 340, ACC_Y0, 2620, ACC_Y1 - ACC_Y0,
-      "AWS account (prod) - three regions; Lambda in VPC private subnets, no internet gateway, no NAT, no VPC endpoints, no WAF",
+      "AWS account (dev) - three regions; Lambda in VPC private subnets, no internet gateway, no NAT, no VPC endpoints, no WAF",
       stroke=NAVY, sw=3, fs=15)
 d.box("glob", 370, REG_Y0, 420, REG_Y1 - REG_Y0, "Region us-east-1 - global stacks", fill="#faf5ff", stroke="#8C4FFF", fs=15)
 d.box("dnsbox", 400, 900, 360, 260, "dns stack (weights only)", fill="#ffffff", stroke="#8C4FFF", valign="bottom", fs=13)
-d.box("bootg", 400, 1220, 360, 600, "bootstrap stack (global, by hand once)", fill="#ffffff", stroke="#DD344C", fs=13)
+d.box("bootg", 400, 1220, 360, 260, "bootstrap stack (global, by hand once)", fill="#ffffff", stroke="#DD344C", fs=13)
 
 for tag, x0, name, role in (("E", 830, "us-east-2", "PRIMARY at creation"), ("W", 830 + OFF, "us-west-2", "SECONDARY at creation")):
     d.box("reg" + tag, x0, REG_Y0, 1030, REG_Y1 - REG_Y0, f"Region {name} - {role}", fill="#f4f9ff", stroke="#147EBA", fs=16)
@@ -68,18 +68,16 @@ d.text("wnote", 1930, 260, 900, 120,
 BX, BY = 150, COG_CY
 d.icon("browser", BX, BY, "users", "user", "Presenter browser<br>banking app, DR monitor")
 d.box("gh", 50, 1290, 250, 150,
-      "<b>GitHub Actions</b> (manual)<br>deploy, destroy,<br>simulate-outage, failover<br>OIDC, organization role",
+      "<b>GitHub Actions</b> (manual)<br>deploy, destroy,<br>simulate-outage, failover<br>OIDC, baseline deploy role",
       fill="#f1f5f9", stroke="#334155", valign="middle", align="center", bold=False, fs=13)
 d.box("base", 50, 1520, 250, 170,
-      "<b>Account baseline</b><br>(other repository)<br>GitHub OIDC provider,<br>API Gateway CloudWatch<br>role per region",
+      "<b>Account baseline</b><br>(other repository)<br>GitHub OIDC provider,<br>deploy role, API Gateway<br>CloudWatch role per region",
       fill="#fafafa", stroke="#7f7f7f", dashed=True, valign="middle", align="center", bold=False, fs=13)
 
 # ---- us-east-1 -----------------------------------------------------------------------------------------
 GX = 580
 d.icon("r53", GX, API_CY, "route_53", "net", "Route 53 weighted alias<br>use2 255, usw2 0")
-d.icon("exec", GX, 1340, "identity_and_access_management", "sec", "CloudFormation<br>execution role")
-d.icon("artg", GX, 1530, "s3", "storage", "S3 artifact bucket<br>(global)")
-d.icon("deploy", GX, 1700, "identity_and_access_management", "sec", "Deploy role<br>(created, not used)")
+d.icon("exec", GX, 1340, "identity_and_access_management", "sec", "CloudFormation<br>execution role<br>and its 4 policies")
 
 # ---- edge (us-east-2) ------------------------------------------------------------------------------------
 d.icon("cfb", 960, 280, "cloudfront", "net", "CloudFront<br>online banking")
@@ -106,10 +104,10 @@ for tag, x0 in (("E", xE), ("W", xW)):
         d.icon(f"f{tag}{i}", x0 + 400 + (i % 2) * 210, FN_ROWS[i // 2], "lambda", "compute", nm)
     role = "writer at creation" if tag == "E" else "reader at creation"
     d.icon("db" + tag, x0 + 890, DB_CY, "aurora", "db", f"Aurora PostgreSQL 16.15<br>{role}", lab="above")
-    items = [("cw", "cloudwatch_2", "mgmt", "CloudWatch Logs 30 d<br>8 alarms"),
+    items = [("cw", "cloudwatch_2", "mgmt", "CloudWatch Logs 7 d<br>8 alarms"),
              ("sns", "sns", "integ", "SNS alert topic<br>KMS encrypted"),
              ("kms", "key_management_service", "sec", "KMS data key<br>Aurora, logs, SNS"),
-             ("art", "s3", "storage", "S3 artifact bucket<br>(data region)")]
+             ("art", "s3", "storage", "S3 artifact bucket<br>(account baseline)")]
     if tag == "E":
         items.append(("sm", "secrets_manager", "sec", "Secrets Manager<br>DB master secret"))
     for k, (cid, res, cat, label) in enumerate(items):
@@ -148,7 +146,7 @@ left = (
     "[3] [4] The read-only DR monitoring dashboard loads from a second distribution with its own private bucket.<br>"
     "[5] The browser signs in directly to the Cognito user pool (USER_PASSWORD_AUTH, no hosted UI) and keeps a 15-minute ID token (refresh 24 h); "
     "after a failover it signs in again against the replica in us-west-2 with the same pool and client IDs.<br>"
-    "[6] The browser resolves the single API domain in Route 53 (dotted: DNS, about 60 s TTL) and sends Authorization: Bearer ID token.<br>"
+    "[6] The browser resolves the single API domain in Route 53 (dotted: DNS, 60 s TTL) and sends Authorization: Bearer ID token.<br>"
     "[7] Weight 255: every call goes to the regional custom domain of the active region (us-east-2 at creation).<br>"
     "[8] Weight 0: the standby region receives nothing until the failover workflow moves the weights (dashed: standby).<br>"
     "[9] API Gateway validates the ID token with the native Cognito authorizer of its region and proxies to one of six functions, which re-check aud and token_use; "
@@ -162,14 +160,14 @@ right = (
     "[12] Cognito multi-Region replication copies users and credentials from us-east-2 to the replica (dotted), encrypted with the "
     "customer managed multi-Region key and its replica key. The regional configuration attachment is INACTIVE at rest and ACTIVE "
     "during a failover.<br>"
-    "[13] GitHub Actions assumes the organization role through OIDC and deploys every stack through the CloudFormation execution role. "
+    "[13] GitHub Actions assumes the account baseline deploy role through OIDC and deploys every stack through the CloudFormation execution role. "
     "The drill workflows fence functions (reserved concurrency 0), switch the database over, toggle the replica attachment and move the "
     "weights; these control-plane calls are not drawn.<br><br>"
     "<b>Notes</b><br>"
-    "Stacks: bootstrap (us-east-1 by hand; artifact bucket per data region), edge, cognito, network, database, api in us-east-2 and us-west-2, "
+    "Stacks: zone and bootstrap (us-east-1, by hand once; bootstrap holds only the execution role), edge, cognito, network, database, api in us-east-2 and us-west-2, "
     "dns in us-east-1. Aurora: one db.r6g.large instance per region; the global cluster and the master secret are in the us-east-2 stack. "
     "Alarms: API 4XX, 5XX, Lambda errors and throttles, certificate expiry, replication lag, database CPU and connections, all to the "
-    "SNS alert topic. Security groups: functions reach only the database; the database accepts only the function group. "
+    "SNS alert topic. SAM artifacts go to the baseline bucket of each data region. Security groups: functions reach only the database; the database accepts only the function group. "
     "Solid arrow: synchronous request. Dotted arrow: DNS, standby path or asynchronous replication. Dashed group: owned by another repository."
 )
 d.text("legL", 70, LY + 50, 1400, 310, left, fs=15)

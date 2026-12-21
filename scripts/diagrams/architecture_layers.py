@@ -60,7 +60,7 @@ for k, (name, fill) in enumerate(TIERS):
     )
 
 d.text("title", 20, 18, 2400, 80,
-       "<b>AWS DR demo - layered view (prod, active-standby: us-east-2 primary at creation, us-west-2 secondary, "
+       "<b>AWS DR demo - layered view (dev, active-standby: us-east-2 primary at creation, us-west-2 secondary, "
        "us-east-1 global stacks)</b><br>"
        "Request path from the browser to the data, and the platform around it. "
        "Solid arrow: request or data path. Dashed arrow: DNS, standby path or asynchronous replication.", fs=16)
@@ -86,7 +86,7 @@ def box(cid, col, lane, kind, title, sub="", span=1):
 
 # client (one browser, two sites)
 box("browser", 1, 0, "plain", "Presenter browser",
-    "online banking app (bank-operator) and<br>DR monitoring dashboard (dashboard-viewer)", span=2)
+    "online banking app (bank-operator) and<br>DR monitoring dashboard (dashboard-viewer, polls every 5 s)", span=2)
 # edge and identity
 box("s3b", 0, 1, "edge", "S3 banking bucket", "private, versioned, read<br>only through OAC")
 box("cfb", 1, 1, "edge", "CloudFront (banking)", "*.cloudfront.net, HTTPS,<br>CSP and HSTS headers")
@@ -94,7 +94,7 @@ box("cfm", 2, 1, "edge", "CloudFront (monitor)", "own address, same OAC<br>and h
 box("s3m", 3, 1, "edge", "S3 monitor bucket", "private, versioned, read<br>only through OAC")
 box("cogP", 4, 1, "ident", "Cognito user pool (us-east-2)", "primary, Essentials, KMS<br>multi-Region key, 2 clients")
 box("cogR", 5, 1, "ident", "Cognito replica (us-west-2)", "same pool and client IDs,<br>attachment INACTIVE at rest")
-box("r53", 6, 1, "edge", "Route 53 (us-east-1)", "weighted alias, one API<br>domain: use2 255, usw2 0")
+box("r53", 6, 1, "edge", "Route 53 (us-east-1)", "weighted alias, TTL 60 s,<br>use2 255, usw2 0")
 # api
 box("apiE", 6, 2, "api", "API Gateway REST (us-east-2)", "regional custom domain TLS 1.2,<br>Cognito authorizer, 20/40 rps")
 box("apiW", 7, 2, "api", "API Gateway REST (us-west-2)", "same template, authorizer<br>on the replica pool")
@@ -115,10 +115,10 @@ box("kmsC", 4, 4, "data", "KMS multi-Region key", "us-east-2 primary, encrypts<b
 box("kmsR", 5, 4, "data", "KMS replica key", "us-west-2, used by the<br>Cognito replica")
 # platform
 box("gh", 0, 5, "platform", "GitHub Actions", "deploy, destroy, simulate-<br>outage, failover (manual)")
-box("exec", 1, 5, "platform", "CloudFormation execution role", "bootstrap stack us-east-1,<br>plus artifact buckets")
-box("base", 2, 5, "external", "Account baseline", "other repository: GitHub OIDC<br>provider, API Gateway log role")
+box("exec", 1, 5, "platform", "CloudFormation execution role", "bootstrap stack us-east-1:<br>role and 4 policies only")
+box("base", 2, 5, "external", "Account baseline", "other repository: OIDC, deploy<br>role, log role, artifact buckets")
 box("ssm", 3, 5, "platform", "SSM parameters", "pool ID, pool ARN and<br>client IDs per region")
-box("cw", 4, 5, "platform", "CloudWatch", "logs 30 days (KMS), 8 alarms<br>per region")
+box("cw", 4, 5, "platform", "CloudWatch", "logs 7 days (KMS), 8 alarms<br>per region")
 box("sns", 5, 5, "platform", "SNS alert topic", "per region, KMS encrypted,<br>receives the alarms")
 box("kmsD", 6, 5, "platform", "KMS data key per region", "Aurora, logs, SNS,<br>master secret")
 box("sm", 7, 5, "platform", "Secrets Manager", "Aurora master secret<br>(us-east-2), schema only")
@@ -153,13 +153,13 @@ d.text("legL", 40, LEG_Y + 15, 1160, 250,
        "[3] [4] The read-only DR monitoring dashboard loads from a second distribution and its own private bucket.<br>"
        "[5] The browser signs in directly to Cognito (USER_PASSWORD_AUTH) and keeps a 15-minute ID token; after a failover it "
        "signs in again against the replica in us-west-2.<br>"
-       "[6] The browser resolves the single API domain in Route 53 (dashed: DNS, about 60 s TTL) and sends the ID token as Bearer.<br>"
+       "[6] The browser resolves the single API domain in Route 53 (dashed: DNS, 60 s TTL) and sends the ID token as Bearer.<br>"
        "[7] Weight 255 sends every call to the active region. [8] Weight 0 keeps the standby region idle (dashed).<br>"
        "[9] API Gateway validates the token with its regional Cognito authorizer and proxies to the function of the route, which re-checks aud and token_use.<br>"
        "[10] The functions reach Aurora on 5432 over TLS with IAM database authentication (app_writer or app_reader).<br>"
        "[11] Aurora Global Database replicates asynchronously to us-west-2 (dashed). "
        "[12] Cognito multi-Region replication copies users and credentials to the replica (dashed).<br>"
-       "[13] GitHub Actions assumes the organization role through OIDC and deploys every stack through the execution role.",
+       "[13] GitHub Actions assumes the account baseline deploy role through OIDC and deploys every stack through the execution role; SAM artifacts go to the baseline bucket of each data region (us-east-2, us-west-2).",
        fs=14)
 d.text("legR", 1230, LEG_Y + 15, 1170, 250,
        "<b>Notes</b><br>"
