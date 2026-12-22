@@ -735,15 +735,19 @@ Resources:
               - cloudfront:UpdateOriginAccessControl
               - cloudfront:DeleteOriginAccessControl
             Resource: !Sub "arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:origin-access-control/*"
-          # Wildcard resource: response headers policy actions and the cache policy lookup used when a
-          # distribution is created have no resource-level scoping in IAM.
+          - Sid: CloudFrontResponseHeadersPolicies
+            Effect: Allow
+            Action:
+              - cloudfront:GetResponseHeadersPolicy
+              - cloudfront:UpdateResponseHeadersPolicy
+              - cloudfront:DeleteResponseHeadersPolicy
+            Resource: !Sub "arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:response-headers-policy/*"
+          # Wildcard resource: creating a response headers policy and listing cache policies have no resource-level
+          # scoping in IAM. GetCachePolicy could be scoped; it stays here on purpose (read-only, AWS managed policy).
           - Sid: WildcardCloudFrontPolicies
             Effect: Allow
             Action:
               - cloudfront:CreateResponseHeadersPolicy
-              - cloudfront:GetResponseHeadersPolicy
-              - cloudfront:UpdateResponseHeadersPolicy
-              - cloudfront:DeleteResponseHeadersPolicy
               - cloudfront:GetCachePolicy
               - cloudfront:ListCachePolicies
             Resource: "*"

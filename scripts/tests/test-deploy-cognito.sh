@@ -313,9 +313,9 @@ else
   fail "cognito step must not deploy EnableReplica=false over an enabled replica (${#cog_calls[@]} deploy calls)"
 fi
 
-# 2b. the deploy stops before any stack when the public DNS does not delegate the subzone
+# 2c. a step that writes records in the subzone stops before any stack when the public DNS does not delegate the subzone
 reset_stub
-if out="$(STUB_DIG_EMPTY=1 bash "${REPO_ROOT}/scripts/deploy.sh" --steps cognito 2>&1)"; then
+if out="$(STUB_DIG_EMPTY=1 bash "${REPO_ROOT}/scripts/deploy.sh" --steps api 2>&1)"; then
   fail "deploy.sh must stop when the subzone is not delegated"
 else
   expect_has "${out}" "does not delegate" "deploy.sh stops with a message about the delegation"
