@@ -325,8 +325,8 @@ and this documentation stage did not re-run them):
 - Backend: `ruff check`, `ruff format --check`, `mypy --strict`, `import-linter`, and 287 `pytest` tests with fakes and fake database
   connections, 99 percent coverage (CI gate: 85 percent).
 - Both sites: `node --test` and a JavaScript syntax check; both were also exercised against a local mock API (`scripts/dashboard-mock.mjs`).
-- Templates: `cfn-lint`, `sam validate --lint`, `checkov` (139 passed, 0 failed, 37 skipped, each skip justified in the template; 373 passed,
-  0 failed, 3 skipped on the workflows) and a grep that forbids internet gateways, NAT and endpoints.
+- Templates: `cfn-lint`, `sam validate --lint` and a grep that forbids internet gateways, NAT and endpoints. No security scanner of
+  the templates runs in CI at the moment; the `checkov` skip notes in the templates come from an earlier version.
 - Scripts: `shellcheck`, `bash -n`, `--dry-run` of every script, stub tests of the consistency, publish, Cognito deploy and lag-gate scripts.
 - Workflows: `actionlint`. Postman and JSON files: syntax only.
 - This documentation: names, endpoints, parameters, variables, secrets, scripts and flags it mentions were checked by `grep`

@@ -398,8 +398,8 @@ Behaviour worth knowing:
 
 CI (`.github/workflows/ci.yml`, on every push and pull request, no AWS access): backend (`ruff check`, `ruff format
 --check`, `mypy --strict`, `lint-imports`, `pytest` with 85 percent coverage, plus the `.github/workflows-local` suites), both sites (`node --test`, `node --check`,
-`jq .` on JSON), templates (`cfn-lint`, `sam validate --lint`, `checkov`, a forbidden-network-resource grep), scripts
-(`shellcheck`, `bash -n`, `--dry-run` of every script, the tests under `scripts/tests/`), workflows (`actionlint`, `checkov`, and a grep
+`jq .` on JSON), templates (`cfn-lint`, `sam validate --lint`, a forbidden-network-resource grep), scripts
+(`shellcheck`, `bash -n`, `--dry-run` of every script, the tests under `scripts/tests/`), workflows (`actionlint` and a grep
 that fails if a workflow passes `--force`, `--unplanned` or `FORCE_UNFENCE`).
 
 ## Sites

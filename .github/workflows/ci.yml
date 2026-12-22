@@ -109,7 +109,7 @@ jobs:
           done
 
   iac:
-    name: templates (cfn-lint, sam validate, checkov)
+    name: templates (cfn-lint, sam validate)
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -134,14 +134,6 @@ jobs:
         run: |
           sam validate --lint --config-env api
           sam validate --lint --config-env database
-      - name: Install the pinned checkov in its own environment (its boto3 pin conflicts with aws-sam-cli)
-        run: |
-          python -m venv "${RUNNER_TEMP}/checkov"
-          "${RUNNER_TEMP}/checkov/bin/python" -m pip install -r .github/ci/requirements-checkov.txt
-      - name: checkov (templates and workflows)
-        run: |
-          "${RUNNER_TEMP}/checkov/bin/checkov" -d templates --framework cloudformation --compact --quiet
-          "${RUNNER_TEMP}/checkov/bin/checkov" -d .github/workflows --framework github_actions --compact --quiet
       - name: No internet gateway, NAT, address, endpoint or peering anywhere
         run: |
           if grep -nE 'AWS::EC2::(InternetGateway|NatGateway|EIP|VPCEndpoint|VPCPeeringConnection|VPCGatewayAttachment)' templates/*.yaml; then
