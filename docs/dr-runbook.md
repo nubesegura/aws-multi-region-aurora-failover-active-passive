@@ -8,16 +8,16 @@ Spanish copy: [docs-es/dr-runbook.md](../docs-es/dr-runbook.md) (English is the 
 >    are gone too. The simulation is reversible; a real failover is not.
 > 2. Aurora Global Database replication is **asynchronous**. The usual lag is about one second, so an unplanned failover
 >    can lose the writes of roughly the last second. That is a typical value, not a guarantee. A planned switchover loses nothing.
-> 3. **The planned drill was run on AWS twice** (in a previous AWS account, in the former `prod` environment; the demo is now configured for the dev account): by hand on 2026-10-14 and, with the automated runner, on 2026-11-11 (see
+> 3. **The planned drill was run on AWS three times**: twice in a previous AWS account (former `prod` environment; by hand on 2026-10-14 and, with the automated runner, on 2026-11-11) and once in the dev account on 2026-12-21 with the local runners (see
 >    [Observed values](#observed-values) and the [DR drill test report](dr-test-report.md)). The
 >    **unplanned path (U1 to U8) and the manual rebuild of a secondary (U7) were never run**: they were written from the AWS
 >    documentation. Do them in a throwaway account first.
-> 4. The RTO target is 15 minutes. In the one measured run of 2026-11-11 the write RTO was 196.8 s to the secondary and 82.7 s back
+> 4. The RTO target is 15 minutes. In the last instrumented run, of 2026-11-11 (previous account), the write RTO was 196.8 s to the secondary and 82.7 s back
 >    to the primary (the whole drill, from baseline to ledger check, took about 12 minutes); one run is not a guarantee.
 > 5. Deletion protection is **off** in `parameters/dev.json` (`DeletionProtection` is `false`, because the demo is destroyed after use);
 >    the destroy procedure switches it off first anyway, after a typed confirmation. The earlier `prod` file had it `true`.
 > 6. The 2026-10-14 values below are history from the **API key era**. Since ADR 0017 the API uses Cognito Bearer ID tokens
->    and the `failover` workflow also activates and deactivates the Cognito replica (about 40 s per direction). The current
+>    and the `failover` workflow also activates and deactivates the Cognito replica (about 40 s per direction). The last instrumented
 >    measurement is the 2026-11-11 drill in the [test report](dr-test-report.md).
 
 ## Cheat sheet
@@ -130,7 +130,14 @@ runner `.github/workflows-local/failover.sh` does it for you.
 
 ## Observed values
 
-### Measured drill (2026-11-11, current)
+### Dev account run (2026-12-21)
+
+Planned switchover there and back with the local runners in `.github/workflows-local/`: fence 23 s, failover 3 min 37 s (Aurora step
+57 s), failback 3 min 15 s (Aurora step 56 s), about 1 minute of `503` in the failback. The switchover reported RPO 0, with no writes
+in flight, so it is not evidence of the RPO. After the failback the operator saw the dashboard's ledger
+check report the ledger as consistent (output not saved).
+
+### Measured drill (2026-11-11, last instrumented, previous account)
 
 One automated planned drill, there and back, on the deployed demo with Cognito authentication (one run, not statistics). Measured in the previous AWS account (former `prod` environment), not in the dev account. Full tables,
 method and limits: [DR drill test report](dr-test-report.md). Verdict PASS.
@@ -351,8 +358,8 @@ the writer; if the roles are swapped, undo step 2 first, because moving traffic 
    Banking app: execute a deposit; it is processed by `us-west-2` and the balance grows. **Verify my operations** reports none missing.
 2. Postman folder `04 DR drill`: `Drill: where am I served from (stats)`, `Drill: health deep (region and role)`,
    `Drill: write probe` and `Drill: header matches body region` pass. `served_by_region` is `us-west-2`.
-3. Some clients can still reach `us-east-2` for a while (resolver caches, keep-alive connections that ignore DNS): reload
-   the dashboard tab if it stays on the old region. They get errors, not data divergence, because `us-east-2` is
+3. Some clients can still reach `us-east-2` for a while (resolver caches, keep-alive connections that ignore DNS): if the
+   dashboard stays on the old region or shows `Service unavailable`, open it in a new private window. They get errors, not data divergence, because `us-east-2` is
    fenced and its database is now a reader.
 
 **How to undo.** Nothing to undo; validation only adds a probe row if you asked for `--probe`.
@@ -381,6 +388,10 @@ It checks that the `us-east-2` cluster is the writer, lifts the fence (reserved 
 detached cluster without the typed phrase), runs `30-switch-traffic.sh --to primary` (weights 255 / 0) and prints the fence
 state of both regions (none should be fenced). Expected last line:
 `restored. Run: scripts/dr/40-validate.sh --expect-region us-east-2 --wait 180 --probe`.
+
+**Expect a short outage in the failback:** clients still on `us-west-2` when the writer moves back get `503 database_unavailable`
+until the `us-west-2` instance finishes restarting as a reader. In the dev run of 2026-12-21 this lasted about 1 minute (01:16:56 to
+01:17:57 UTC); Aurora itself was about 13 s without a writer.
 
 **5c. Validate**
 
@@ -650,7 +661,7 @@ and you destroy everything at the end.
 | `20-promote.sh`: `switchover request failed (nothing else was changed)` | RDS API of the old writer region unreachable or permission missing | Retry with `--api-region us-west-2` |
 | `20-promote.sh`: `the cluster in us-west-2 is not a member of ...` | An earlier unplanned failover detached it, or the global cluster is gone | Follow U7 |
 | `30-switch-traffic.sh`: `... is reader, not the writer. Promote it first` | Traffic must follow the promotion | Run step 2 (or 5a) first |
-| `40-validate.sh`: `expected region ... was not reached` | DNS and keep-alive caching | Wait, reload the dashboard tab, check weights with `00-precheck.sh` |
+| `40-validate.sh`: `expected region ... was not reached` | DNS and keep-alive caching | Wait, open the dashboard in a new private window, check weights with `00-precheck.sh` |
 | `503 database_read_only` after the switch | DNS moved before the database was promoted, or the promotion is not finished | Check roles with `00-precheck.sh`; finish the promotion; `Retry-After` is 5 s |
 | `503 database_unavailable` right after a promotion | Connections to the old writer are being replaced, or authentication or a statement timed out | Repeat the request after a few seconds; if it persists, check roles with `00-precheck.sh` and the function logs |
 | `500 internal_error` | A database error that is neither connectivity nor role related (schema, data or a bug) | Read the function log group (`sqlstate` and `kind` fields; no bodies are logged) |
@@ -663,5 +674,5 @@ and you destroy everything at the end.
 | `failover` to-secondary stops at "Primary region not fenced" | The primary functions are not at concurrency 0 | Run `simulate-outage` with `fence` first |
 | `20-promote.sh`: `no replication lag datapoint ... after waiting` | The new secondary has not published the metric yet, or the metric query failed | Run `00-precheck.sh`, wait a few minutes and run the step again; do not use `--force` unless you accept the risk |
 | `--undo` or `60-restore.sh` asks for `unfence-standalone ...` | The cluster is not a member of the global cluster | Do not lift the fence until U7 is done |
-| Dashboard still unavailable after step 3 | Resolver or connection caching, old tab | Hard reload; wait up to a few minutes; run `40-validate.sh --wait 180` |
+| Dashboard still unavailable after step 3 | Resolver or connection caching, old tab | Open a new private window; wait up to a few minutes; run `40-validate.sh --wait 180` |
 | `ROLLBACK_COMPLETE` or another stuck stack | A deploy failed earlier | Investigate with `aws cloudformation describe-stack-events`; the scripts never delete or retry a stuck stack |

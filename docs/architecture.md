@@ -7,7 +7,9 @@ CloudFront address. This is a non-production, educational project meant to be cr
 
 Status: baseline deployed on 2026-10-14; the Cognito change (Cognito Multi-Region Replication replacing the
 API key, with the 2026-11-10 region realignment) deployed and working on 2026-11-10 in a previous AWS account (former `prod` environment). The demo is now configured for the
-dev account and the `dev` environment ([ADR 0019](adr/0019-dev-account-environment-and-subzone.md)); the results of the earlier drill were measured in the previous account.
+dev account and the `dev` environment ([ADR 0019](adr/0019-dev-account-environment-and-subzone.md)); the results of the 2026-11-11 drill (last instrumented measurement) were measured in the previous account. In the dev account the demo was
+deployed on 2026-12-20/21, drilled on 2026-12-21 (planned switchover: failover 3 min 37 s, failback 3 min 15 s, about 1 minute of `503`
+in the failback; RPO 0 reported with no writes in flight; ledger seen consistent after the failback) and destroyed on 2026-12-22.
 Diagrams: AWS components [architecture.drawio](architecture.drawio) / [png](architecture.png) and layers
 [architecture-layers.drawio](architecture-layers.drawio) / [png](architecture-layers.png). What changes in which resource during
 the three demo workflows: [dr-outage-flow.drawio](dr-outage-flow.drawio) / [png](dr-outage-flow.png) (`demo-1-outage`),
