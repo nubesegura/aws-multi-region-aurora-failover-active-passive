@@ -111,11 +111,11 @@ Per AWS verification, the replica shares the same User Pool ID (`cgnp-useast2-dr
 the User Pool ARN differs by region (`us-east-2` vs `us-west-2`). Pass 1 creates `PrimaryKmsKey` + `UserPool` + `AppClients`
 (`us-east-2`) and `ReplicaKmsKey` (`us-west-2`, before replication); Pass 2 enables `UserPoolReplica` (`us-east-2`) and
 `UserPoolRegionalConfigurationAttachment` (`us-west-2`, initial `Status: INACTIVE`), followed by setting
-`UserPoolDeletionProtection` from `parameters/dev.json` (`INACTIVE` in dev; `ACTIVE`, `COG-04`, is the steady state of a long-lived environment).
+`UserPoolDeletionProtection` from `parameters/dev.json` (`INACTIVE` in dev; `ACTIVE` is the steady state of a long-lived environment).
 
 | Resource | IaC type | Name (dev) | Purpose |
 |---|---|---|---|
-| Primary User Pool (us-east-2) | `AWS::Cognito::UserPool` | `cgnp-useast2-drdemo-dev` | Primary user directory (`ESSENTIALS` tier, `DeletionProtection` parameterized: `INACTIVE` in dev, `ACTIVE` for a long-lived environment (`COG-04`), `USER_PASSWORD_AUTH` enabled, `AllowAdminCreateUserOnly: true`, min 12-char complex password policy) |
+| Primary User Pool (us-east-2) | `AWS::Cognito::UserPool` | `cgnp-useast2-drdemo-dev` | Primary user directory (`ESSENTIALS` tier, `DeletionProtection` parameterized: `INACTIVE` in dev, `ACTIVE` for a long-lived environment, `USER_PASSWORD_AUTH` enabled, `AllowAdminCreateUserOnly: true`, min 12-char complex password policy) |
 | KMS Multi-Region Key (primary, us-east-2) | `AWS::KMS::Key`, `AWS::KMS::Alias` | `alias/kms-useast2-drdemo-cognito-dev` | Customer managed multi-region primary key encrypting user credential hashes for MRR replication |
 | App Clients (us-east-2, shared across regions) | `AWS::Cognito::UserPoolClient` x2 | `cgnc-useast2-drdemo-bank-dev`, `cgnc-useast2-drdemo-dash-dev` | Public SPA clients (no client secret), `ALLOW_USER_PASSWORD_AUTH` and `ALLOW_REFRESH_TOKEN_AUTH`, token validity: ID 15m, Access 15m, Refresh 24h; shared by primary and replica |
 | User Pool Replica declaration (us-east-2) | `AWS::Cognito::UserPoolReplica` | Declared in primary stack (Pass 2, `EnableReplica=true`) | Replicates primary pool asynchronously to us-west-2 via AWS MRR after `ReplicaKmsKey` exists |
@@ -295,7 +295,7 @@ fenced (reserved concurrency 0); it stays a manual runbook step.
   User Pool, `us-west-2` replica User Pool under customer-managed KMS Multi-Region Keys; public `GET /health` and `OPTIONS`
   preflight excluded). Backend Lambdas enforce defense-in-depth checks on `aud` and `token_use == 'id'` from
   `requestContext.authorizer.claims`. `UserPoolDeletionProtection` starts `INACTIVE` during initial stack/replica creation
-  and takes the value of `parameters/dev.json` post-create (`INACTIVE` in dev; `ACTIVE`, `COG-04`, for a long-lived environment). Stage throttling caps burst/rate (20/40 rps), the
+  and takes the value of `parameters/dev.json` post-create (`INACTIVE` in dev; `ACTIVE` for a long-lived environment). Stage throttling caps burst/rate (20/40 rps), the
   default execute-api endpoint is disabled, and access logs record `sub` and `username` without tokens or bodies. CORS echoes
   only the two CloudFront origins; static preflight and gateway error responses answer `*`.
 - Both sites: private bucket in `us-east-2`, CloudFront OAC, CSP without inline code and with `connect-src 'self'`, the API

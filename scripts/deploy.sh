@@ -208,7 +208,7 @@ cognito_secondary() {
 #   pass 1  primary EnableReplica=false (pool, MRK, clients, SSM) -> secondary EnableReplica=false (ReplicaKey, alias)
 #   pass 2  primary EnableReplica=true (UserPoolReplica)          -> secondary EnableReplica=true (attachment INACTIVE, SSM)
 #   step 3b primary UserPoolDeletionProtection=<value of parameters/dev.json> (INACTIVE in dev; ACTIVE would be the
-#           steady state of a long-lived environment, COG-04, and destroy.sh lifts it again).
+#           steady state of a long-lived environment, and destroy.sh lifts it again).
 # Pass 1 is skipped when the primary stack already has EnableReplica=true: going back to false would delete the replica.
 step_cognito() {
   local current
