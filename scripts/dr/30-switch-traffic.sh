@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# 30-switch-traffic.sh - move the Route 53 weights by updating the dns stack in the global region (requirements 3.3, 3.4).
+# 30-switch-traffic.sh - move the Route 53 weights by updating the dns stack in the global region.
 #
-# Updates stack stk-<global region code>-drdemo-dns-prod with PrimaryWeight/SecondaryWeight (255/0 or 0/255). It runs
+# Updates stack stk-<global region code>-drdemo-dns-dev with PrimaryWeight/SecondaryWeight (255/0 or 0/255). It runs
 # against the global region only, so it works while the primary region is down. No regional stack is redeployed.
-# Order of a drill: fence the old region, promote the database, ONLY THEN change the weights (design C21, T-SPLIT).
+# Order of a drill: fence the old region, promote the database, ONLY THEN change the weights.
 #
 # Safety checks before the change:
 #   - the cluster of the target region must be the live writer (--force skips this check);

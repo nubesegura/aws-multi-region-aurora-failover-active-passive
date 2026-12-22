@@ -75,11 +75,15 @@
   .k-client rect { fill:var(--panel); stroke:var(--ink); }
   .node.standby { opacity:.42; }
   .node.fenced rect { fill:var(--red-bg); stroke:var(--red); stroke-dasharray:6 4; }
-  .node.alarm rect { stroke:var(--red); stroke-width:3; animation:alarm 1s ease-in-out infinite; }
+  .node.down rect { stroke:var(--red); stroke-width:3; animation:alarm 1s ease-in-out infinite; }
   .node.hidden { opacity:0; }
   @keyframes alarm { 50% { stroke-opacity:.25; } }
   .pulse-ring { fill:none; stroke:var(--blue); stroke-width:3; opacity:0; animation:ring 1.4s ease-out 2; }
   @keyframes ring { 0% { opacity:.9; transform:scale(1); } 100% { opacity:0; transform:scale(1.08); } }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation:none !important; transition:none !important; }
+    .pulse-ring { opacity:.9; }
+  }
   .badge rect { stroke:none; } .badge text { font-size:10.5px; font-weight:700; fill:#fff; }
   .badge.ok rect { fill:var(--green); } .badge.idle rect { fill:#64748b; } .badge.warn rect { fill:var(--amber); } .badge.bad rect { fill:var(--red); } .badge.info rect { fill:var(--blue); }
   .edge { fill:none; stroke-linecap:round; transition:stroke .3s, opacity .3s; }
@@ -123,7 +127,7 @@
 // x, y, w, h in SVG units. kind picks the colour. sub: use \n for a second line. badge/kind: shown as a pill.
 const NODES = {
   browser: { x:16,  y:250, w:140, h:100, kind:'client',  title:'Browser', sub:'Banking app\nDR monitor', badge:'ONLINE', bk:'ok' },
-  gh:      { x:16,  y:560, w:140, h:80,  kind:'ops',     title:'GitHub Actions', sub:'OIDC, org role', badge:'IDLE', bk:'idle' },
+  gh:      { x:16,  y:560, w:140, h:80,  kind:'ops',     title:'GitHub Actions', sub:'OIDC, baseline role', badge:'IDLE', bk:'idle' },
   cf:      { x:196, y:40,  w:200, h:50,  kind:'edge',    title:'CloudFront x2', sub:'bank + monitor, OAC' },
   s3:      { x:420, y:40,  w:200, h:50,  kind:'data',    title:'S3 buckets x2', sub:'private, us-east-2' },
   r53:     { x:640, y:34,  w:120, h:62,  kind:'edge',    title:'Route 53', sub:'weighted alias' },
@@ -184,7 +188,7 @@ const STATES = {
   fenced: {
     nodes: {
       fncE:{mode:'fenced', badge:'FENCED, concurrency 0', bk:'bad'},
-      apiE:{mode:'alarm', badge:'ALARM 5xx / throttles', bk:'bad'},
+      apiE:{mode:'down', badge:'ALARM 5xx / throttles', bk:'bad'},
       browser:{badge:'RECOVERING...', bk:'warn'},
       cogW:{mode:'standby'}, apiW:{mode:'standby'}, fncW:{mode:'standby'}, dbW:{mode:'standby'},
       gh:{badge:'DONE', bk:'ok'},
@@ -221,7 +225,7 @@ const SCENES = [
 
   { id:'outage', tab:'2. Simulate outage (fence)', start:'normal', steps:[
     { title:'The operator starts simulate-outage',
-      text:'Actions, workflow simulate-outage: action fence, region us-east-2, typed confirmation us-east-2. GitHub assumes the organization role through OIDC.',
+      text:'Actions, workflow simulate-outage: action fence, region us-east-2, typed confirmation us-east-2. GitHub assumes the account baseline deploy role through OIDC.',
       nodes:{ gh:{badge:'RUNNING', bk:'info'} }, ctl:['fncE'] },
     { title:'This is what turns off: the six functions',
       text:'Reserved concurrency 0 on create-transaction, list-transactions, get-stats, get-health, get-account and get-consistency. Lambda rejects every invocation in us-east-2.',
@@ -234,7 +238,7 @@ const SCENES = [
       flow:['b-r53','r53-apiE','apiE-cogE','!apiE-fncE'] },
     { title:'What the users and the alarms see',
       text:'The banking app shows "recovering" and retries with the same Idempotency-Key. The monitor shows the Unavailable banner. The lambda-throttles and api-5xx alarms go to ALARM and notify the SNS topic.',
-      nodes:{ browser:{badge:'RECOVERING...', bk:'warn'}, apiE:{mode:'alarm', badge:'ALARM 5xx / throttles', bk:'bad'} } },
+      nodes:{ browser:{badge:'RECOVERING...', bk:'warn'}, apiE:{mode:'down', badge:'ALARM 5xx / throttles', bk:'bad'} } },
     { title:'us-west-2 is still on standby',
       text:'Aurora reader, idle functions, Route 53 weight 0 and the Cognito replica INACTIVE. Nothing has moved yet: the failover is the next workflow.',
       pulse:['dbW','fncW','cogW'] },
@@ -242,13 +246,13 @@ const SCENES = [
 
   { id:'failover', tab:'3. Failover to us-west-2', start:'fenced', steps:[
     { title:'The operator starts failover (to-secondary)',
-      text:'Typed confirmation "failover". Pre-checks, read only: us-east-2 must be fenced, us-west-2 must not be, and replication lag must be under 5 s.',
+      text:'Workflow demo-2-failover has no inputs: the Run workflow click and the dev environment protection replace the typed confirmation of failover (locally, one y/N question). Pre-checks, read only: us-east-2 must be fenced, us-west-2 must not be, and replication lag must be under 5 s.',
       nodes:{ gh:{badge:'RUNNING', bk:'info'} }, ctl:['fncE','dbW'] },
     { title:'The Cognito replica is activated',
       text:'The regional configuration in us-west-2 goes from INACTIVE to ACTIVE, so the replica can sign users in with the replicated credentials.',
       nodes:{ cogW:{mode:'normal', badge:'REPLICA ACTIVE', bk:'ok'} }, ctl:['cogW'] },
     { title:'Planned switchover starts',
-      text:'Aurora waits until us-west-2 has caught up, then swaps the roles. Writes pause for about 35 to 40 s. No data is lost; this is a planned switchover, not a failover with data loss.',
+      text:'Aurora waits until us-west-2 has caught up, then swaps the roles. Writes pause meanwhile; the switchover step took 57 s in the 2026-12-21 run. No data is lost; this is a planned switchover, not a failover with data loss.',
       nodes:{ dbE:{badge:'SWITCHING...', bk:'warn'}, dbW:{mode:'normal', badge:'SWITCHING...', bk:'warn'} }, ctl:['dbE'] },
     { title:'Roles swapped',
       text:'us-west-2 is now the writer and us-east-2 a reader. Replication runs in the opposite direction. The database stacks are never redeployed during a drill: RDS owns the roles.',
@@ -362,11 +366,12 @@ function render(st) {
 
 // Animation
 let epoch = 0, speed = 1;
+const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms / speed));
 function travel(pathEl, { reverse = false, dead = false, cls = 'packet', parent = layers.fx, r = 7 }) {
   return new Promise((resolve) => {
     const my = epoch, len = pathEl.getTotalLength();
-    const dur = Math.max(450, len / 0.42) / speed;
+    const dur = reducedMotion ? 1 : Math.max(450, len / 0.42) / speed;  // reduced motion: jump to the end
     const stop = dead ? 0.62 : 1;
     const dot = el('circle', { r, class:cls }, parent);
     const t0 = performance.now();
@@ -493,7 +498,7 @@ buildTabs();
 const q = new URLSearchParams(location.hash.slice(1));
 const s0 = Math.min(Math.max((+q.get('scene') || 1) - 1, 0), SCENES.length - 1);
 const t0 = Math.min(Math.max((+q.get('step') || 1) - 1, 0), SCENES[s0].steps.length - 1);
-playing = q.get('play') !== '0';
+playing = reducedMotion ? q.get('play') === '1' : q.get('play') !== '0';
 go(s0, t0);
 </script>
 </body>

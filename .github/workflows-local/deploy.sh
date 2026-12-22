@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
-# deploy.sh - Local workflow runner equivalent of .github/workflows/deploy.yml (spec 002, task 3.2).
+# deploy.sh - Local workflow runner equivalent of .github/workflows/deploy.yml.
 #
-# Validates that the active git branch is main (overridable via --force), loads .github/workflows-local/prod.env,
+# Validates that the active git branch is main (overridable via --force), loads .github/workflows-local/dev.env,
 # verifies the active local AWS profile identity, acquires a local lock (.locks/deploy.lock), and invokes
-# scripts/deploy.sh in sequenced groups (bootstrap, edge, cognito, network, db-primary, db-secondary, schema,
+# scripts/deploy.sh in sequenced groups (edge, cognito, network, db-primary, db-secondary, schema,
 # api, dns, dashboard). Writes a markdown execution summary in .github/workflows-local/.runs/.
 #
 # Usage:
 #   bash .github/workflows-local/deploy.sh [--steps <list>] [--dry-run] [--yes] [--force] [-h|--help]
 #
 # Options:
-#   --steps <list>   Comma-separated subset of steps (default: bootstrap,edge,cognito,network,db-primary,db-secondary,schema,api,dns,dashboard)
+#   --steps <list>   Comma-separated subset of steps (default: edge,cognito,network,db-primary,db-secondary,schema,api,dns,dashboard)
 #   --dry-run        Print planned actions without calling AWS APIs
 #   --yes            Skip interactive confirmation prompt
 #   --force          Allow running from a branch other than main
@@ -62,8 +62,8 @@ rc=0
 if [[ -n "${steps_arg}" ]]; then
   timed_step "deploy (${steps_arg})" bash "${REPO_ROOT}/scripts/deploy.sh" "${dry_flag[@]}" --steps "${steps_arg}" || rc=$?
 else
-  timed_step "Group 1 (bootstrap,edge,cognito,network,db-primary)" \
-    bash "${REPO_ROOT}/scripts/deploy.sh" "${dry_flag[@]}" --steps bootstrap,edge,cognito,network,db-primary || rc=$?
+  timed_step "Group 1 (edge,cognito,network,db-primary)" \
+    bash "${REPO_ROOT}/scripts/deploy.sh" "${dry_flag[@]}" --steps edge,cognito,network,db-primary || rc=$?
   if ((rc == 0)); then
     timed_step "Group 2 (db-secondary)" \
       bash "${REPO_ROOT}/scripts/deploy.sh" "${dry_flag[@]}" --steps db-secondary || rc=$?

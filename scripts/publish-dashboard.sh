@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# publish-dashboard.sh - publish the static monitoring dashboard to the edge bucket and invalidate CloudFront (requirements 4.2, 6.2, 8.2).
+# publish-dashboard.sh - publish the static monitoring dashboard to the edge bucket and invalidate CloudFront.
 #
 # Uploads the files of src/dashboard/ (tests and local helpers excluded) plus error.html (CloudFront error pages point
 # to /error.html; a minimal one is generated when the source file is missing), and writes config.json from

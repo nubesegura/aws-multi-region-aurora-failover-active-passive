@@ -25,7 +25,7 @@ environment file is `parameters/prod.json`. Stacks exchange values **as paramete
 - CloudFormation has no state to import and no plan step beyond change sets; drift after a database role swap is handled
   by [ADR 0005](0005-database-stacks-not-redeployed-during-drills.md).
 - A stuck stack is investigated with `describe-stack-events`; the scripts never retry or delete it.
-- Validation is offline: `cfn-lint`, `sam validate --lint`, `checkov`. Real behaviour is only known after a deployment.
+- Validation is offline: `cfn-lint`, `sam validate --lint`. Real behaviour is only known after a deployment.
 
 ## Alternatives considered
 

@@ -1,4 +1,4 @@
--- Schema bootstrap of the DR demo database (requirements 2.1 and 1.5). Idempotent: safe to run any number of times.
+-- Schema bootstrap of the DR demo database. Idempotent: safe to run any number of times.
 --
 -- Executed once against the PRIMARY cluster, as the master user, by scripts/init-schema.sh through the RDS Data API
 -- (the Data API is enabled only for that run). The objects replicate to the secondary cluster.
@@ -9,12 +9,12 @@
 --
 -- Model: one bank account. "transactions" is its append-only ledger (deposits and withdrawals, each with the balance it
 -- produced); "account" holds the single balance row that the writer locks (SELECT ... FOR UPDATE) for every movement.
--- Nothing was deployed before this model (assumption A1), so there is no migration from the old synthetic table.
+-- Nothing was deployed before this model, so there is no migration from the old synthetic table.
 --
--- Roles (security design 3.3): app_writer = apply a movement (INSERT on the ledger, SELECT and UPDATE on the account);
+-- Roles: app_writer = apply a movement (INSERT on the ledger, SELECT and UPDATE on the account);
 -- app_reader = list, stats, account, consistency and deep health (SELECT only). Neither can DELETE, UPDATE the ledger
 -- or run DDL. Both authenticate with IAM (rds_iam), own nothing and are not superusers.
--- The user names must match DbWriterUser and DbReaderUser in parameters/prod.json (init-schema.sh checks it).
+-- The user names must match DbWriterUser and DbReaderUser in parameters/dev.json (init-schema.sh checks it).
 
 CREATE TABLE IF NOT EXISTS transactions (
     seq              bigint GENERATED ALWAYS AS IDENTITY UNIQUE,

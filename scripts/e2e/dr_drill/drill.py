@@ -8,7 +8,7 @@ Verdicts: `PASS`; `FAIL` (a stop condition, with its reason); `INCONCLUSIVE` (th
 the ledger could not prove the RPO: truncated or missing answer, or an uncertainty band that
 hides a possible loss); `ABORTED` (interrupted by the owner, exit code 130).
 
-Stop conditions (requirement 3.3): a workflow that does not conclude `success`; a probe answer
+Stop conditions: a workflow that does not conclude `success`; a probe answer
 whose region or role does not fit a steady phase; a broken balance chain; an inconsistent ledger;
 plus the runner's own: an unreadable baseline, no conforming answer in a steady phase and a
 permanent probe error in a steady phase. On a stop nothing else is dispatched, there is no retry,

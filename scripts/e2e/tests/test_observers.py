@@ -44,7 +44,7 @@ def test_fence_state_reads_the_six_functions() -> None:
         state = make(clients)[0].fence_state("us-east-2")
 
     assert len(state) == 6
-    assert state["fnc-useast2-drdemo-create-transaction-prod"] == 0
+    assert state["fnc-useast2-drdemo-create-transaction-dev"] == 0
     assert [value for name, value in state.items() if "create" not in name] == [None] * 5
 
 
@@ -148,8 +148,8 @@ def test_route53_without_a_matching_zone_raises() -> None:
 def test_replication_lag_reads_both_regions_and_both_metrics() -> None:
     clients = StubbedClients()
     for region, cluster, value in (
-        ("us-east-2", "rdsc-useast2-drdemo-prod", 0.0),
-        ("us-west-2", "rdsc-uswest2-drdemo-prod", 850.0),
+        ("us-east-2", "rdsc-useast2-drdemo-dev", 0.0),
+        ("us-west-2", "rdsc-uswest2-drdemo-dev", 850.0),
     ):
         stub = clients.stub("cloudwatch", region)
         for metric, points in (
@@ -187,15 +187,15 @@ def test_rds_events_are_reduced_to_names_and_paged() -> None:
     clients = StubbedClients()
     stub = clients.stub("rds", "us-west-2")
     message = (
-        "Switchover of arn:aws:rds:us-west-2:123456789012:cluster:rdsc-uswest2-drdemo-prod done"
+        "Switchover of arn:aws:rds:us-west-2:123456789012:cluster:rdsc-uswest2-drdemo-dev done"
     )
     first = {
-        "SourceIdentifier": "rdsc-uswest2-drdemo-prod",
+        "SourceIdentifier": "rdsc-uswest2-drdemo-dev",
         "SourceType": "db-cluster",
         "Message": message,
         "EventCategories": ["global-failover"],
         "Date": END,
-        "SourceArn": "arn:aws:rds:us-west-2:123456789012:cluster:rdsc-uswest2-drdemo-prod",
+        "SourceArn": "arn:aws:rds:us-west-2:123456789012:cluster:rdsc-uswest2-drdemo-dev",
     }
     second = {**first, "Message": "Started 123456789012", "Date": START}
     stub.add_response("describe_events", {"Events": [first], "Marker": "next"})
@@ -203,7 +203,7 @@ def test_rds_events_are_reduced_to_names_and_paged() -> None:
         "describe_events",
         {"Events": [second]},
         {
-            "SourceIdentifier": "rdsc-uswest2-drdemo-prod",
+            "SourceIdentifier": "rdsc-uswest2-drdemo-dev",
             "SourceType": "db-cluster",
             "StartTime": START,
             "EndTime": END,
@@ -216,7 +216,7 @@ def test_rds_events_are_reduced_to_names_and_paged() -> None:
 
     assert [event.message for event in events] == [
         "Started <account>",
-        "Switchover of rdsc-uswest2-drdemo-prod done",
+        "Switchover of rdsc-uswest2-drdemo-dev done",
     ]
     assert [event.time_utc for event in events] == [START, END]
     assert all(OutputGuard().reason(event.message) is None for event in events)
@@ -238,11 +238,11 @@ def test_cognito_replica_state_reads_the_attachment_parameter() -> None:
         "describe_stacks",
         _stack(
             [
-                {"ParameterKey": "EnvType", "ParameterValue": "prod"},
+                {"ParameterKey": "EnvType", "ParameterValue": "dev"},
                 {"ParameterKey": "ReplicaAttachmentStatus", "ParameterValue": "ACTIVE"},
             ]
         ),
-        {"StackName": "stk-uswest2-drdemo-cognito-prod"},
+        {"StackName": "stk-uswest2-drdemo-cognito-dev"},
     )
 
     with clients.active():
@@ -272,12 +272,12 @@ def test_pool_and_client_ids_are_read_once_and_registered_with_the_guard() -> No
     stub.add_response(
         "get_parameter",
         {"Parameter": {"Value": "pool-value-for-test"}},
-        {"Name": "/drdemo/prod/cognito/UserPoolId"},
+        {"Name": "/drdemo/dev/cognito/UserPoolId"},
     )
     stub.add_response(
         "get_parameter",
         {"Parameter": {"Value": "client-value-for-test"}},
-        {"Name": "/drdemo/prod/cognito/BankClientId"},
+        {"Name": "/drdemo/dev/cognito/BankClientId"},
     )
     watcher, guard = make(clients)
 
@@ -294,9 +294,9 @@ def test_pool_and_client_ids_are_read_once_and_registered_with_the_guard() -> No
 
 
 def test_reduce_to_names() -> None:
-    text = "arn:aws:lambda:us-east-2:123456789012:function:fnc-a-prod and 111122223333 end"
+    text = "arn:aws:lambda:us-east-2:123456789012:function:fnc-a-dev and 111122223333 end"
 
-    assert reduce_to_names(text) == "fnc-a-prod and <account> end"
+    assert reduce_to_names(text) == "fnc-a-dev and <account> end"
     assert reduce_to_names("no secrets here") == "no secrets here"
 
 

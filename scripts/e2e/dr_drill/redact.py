@@ -28,7 +28,7 @@ _EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+")
 def _is_opaque(run: str) -> bool:
     """A long run is opaque unless it is made of short lowercase words (names, paths, run folders).
 
-    Names such as `fnc-uswest2-drdemo-create-transaction-prod` and paths such as
+    Names such as `fnc-uswest2-drdemo-create-transaction-dev` and paths such as
     `reports/e2e/2026-11-11T10-00-00Z/run.log` have that word structure; a base64
     or AWS key alphabet secret mixes upper case, lower case and digits inside its words, and a
     base32 or base36 secret is one long word with no separator. No legitimate name here has a

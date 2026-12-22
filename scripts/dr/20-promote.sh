@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 20-promote.sh - promote the secondary region's Aurora cluster to writer (requirements 7.2 and 7.3).
+# 20-promote.sh - promote the secondary region's Aurora cluster to writer.
 #
 # Default (planned, both regions healthy): switchover-global-cluster. Zero data loss: Aurora waits until the
 # secondary has caught up, then swaps the roles.
@@ -7,7 +7,7 @@
 # region. Replication is asynchronous (RPO about one second, not zero). The old primary is FENCED first (reserved
 # concurrency 0 on its functions) and an explicit typed confirmation is required.
 #
-# The database stacks are NOT redeployed: RDS owns the roles after this point (design C19, C21).
+# The database stacks are NOT redeployed: RDS owns the roles after this point.
 # UNDO:    planned: scripts/dr/50-failback-promote.sh (mirror switchover back). Unplanned: not reversible; the old
 #          primary is detached and must be rebuilt as a secondary (runbook, failback after an unplanned failover).
 # Usage:   scripts/dr/20-promote.sh [--unplanned] [--max-lag-ms N] [--force] [--yes] [--api-region R] [--dry-run]

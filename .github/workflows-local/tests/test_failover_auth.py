@@ -33,8 +33,8 @@ from tests.fakes.in_memory import (
 )
 
 USER_POOL_ID = "us-east-2_DrDemoPool1"
-BANK_CLIENT_ID = "cgnc-useast1-drdemo-bank-prod"
-DASHBOARD_CLIENT_ID = "cgnc-useast1-drdemo-dash-prod"
+BANK_CLIENT_ID = "cgnc-useast1-drdemo-bank-dev"
+DASHBOARD_CLIENT_ID = "cgnc-useast1-drdemo-dash-dev"
 ALLOWED_CLIENT_IDS = (BANK_CLIENT_ID, DASHBOARD_CLIENT_ID)
 BANK_ORIGIN = "https://bank.example.invalid"
 DASHBOARD_ORIGIN = "https://dashboard.example.invalid"

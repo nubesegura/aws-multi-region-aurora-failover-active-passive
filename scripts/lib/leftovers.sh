@@ -6,8 +6,9 @@
 #   - stale:    the tag index still lists a resource that no longer exists (it lags): ignored, only counted;
 #   - pending:  KMS keys in PendingDeletion / PendingReplicaDeletion, secrets scheduled for deletion: expected (the 7-day
 #               minimum window of a key cannot be shortened);
-#   - expected: LEFTOVER_EXPECT_BOOTSTRAP=1 -> the resources of the global bootstrap stack (destroy.yml cannot delete the
-#               stack that holds its own role); KEEP_FINAL_SNAPSHOTS=1 -> the final Aurora cluster snapshots;
+#   - expected: LEFTOVER_EXPECT_BOOTSTRAP=1 -> the resources of the global zone and bootstrap stacks (the subzone and the
+#               execution role are removed later, locally, by destroy-bootstrap.sh); KEEP_FINAL_SNAPSHOTS=1 -> the final
+#               Aurora cluster snapshots;
 #   - anything else is a leftover. The function returns 1 when there is a leftover or a region could not be read.
 # A resource type this file cannot probe is treated as existing (it is listed, never silently ignored).
 # shellcheck shell=bash
@@ -179,6 +180,14 @@ resource_state() {
         _probe_failed 'ResourceNotFoundException'
       fi
       ;;
+    route53)
+      # The hosted zone of the demo (global service; the tagging API lists it in us-east-1).
+      if _probe route53 get-hosted-zone --id "${rest#hostedzone/}" --query HostedZone.Id --output text; then
+        printf 'exists'
+      else
+        _probe_failed 'NoSuchHostedZone'
+      fi
+      ;;
     ssm)
       if _probe ssm get-parameter --region "${region}" --name "/${rest#parameter/}" --query Parameter.Name --output text; then
         printf 'exists'
@@ -239,13 +248,16 @@ resource_state() {
 
 # _is_expected_remainder REGION ARN STACK_TAG ; 0 when the resource is part of the expected remainder of this run
 _is_expected_remainder() {
-  local region="$1" arn="$2" stack_tag="$3" bootstrap_stack
+  local region="$1" arn="$2" stack_tag="$3" descriptor stack
   if [[ "${LEFTOVER_EXPECT_BOOTSTRAP:-0}" == "1" && "${region}" == "${AWS_REGION_GLOBAL}" ]]; then
-    bootstrap_stack="$(stack_name "${AWS_REGION_GLOBAL}" bootstrap)"
-    if [[ "${stack_tag}" == "${bootstrap_stack}" || "${arn}" == *":stack/${bootstrap_stack}/"* ]]; then
-      return 0
-    fi
-    if [[ "${arn}" == "arn:aws:s3:::$(bucket_name "${AWS_REGION_GLOBAL}" artifacts)" ]]; then
+    for descriptor in bootstrap zone; do
+      stack="$(stack_name "${AWS_REGION_GLOBAL}" "${descriptor}")"
+      if [[ "${stack_tag}" == "${stack}" || "${arn}" == *":stack/${stack}/"* ]]; then
+        return 0
+      fi
+    done
+    # The hosted zone itself, in case the tagging API does not show the stack tag on it.
+    if [[ "${arn}" == arn:aws:route53:::hostedzone/* ]]; then
       return 0
     fi
   fi

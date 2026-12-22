@@ -1,9 +1,31 @@
 AWSTemplateFormatVersion: "2010-09-09"
 Description: >-
-  AWS DR demo - regional bootstrap stack (SAM artifact bucket, and in us-east-1 the GitHub OIDC deploy role and
-  CloudFormation execution role).
+  AWS DR demo - CloudFormation execution role (one-time stack in us-east-1).
 
-# Design: security design review section 3.11 (D15, D17, D23, D25).
+# What this template creates, and why:
+#   The IAM role that CloudFormation assumes to create the project stacks, plus four managed policies that hold its
+#   permissions. The GitHub deploy role is NOT created here: the account baseline already provides it. That baseline
+#   role (PowerUserAccess) cannot create IAM roles, so it passes this execution role to CloudFormation instead.
+#   The permissions are limited to resources named *-drdemo-*-<EnvType>, to the three regions and to
+#   one Route 53 hosted zone (the zone stack).
+#
+# One-time manual step, with the owner's own credentials (the baseline role cannot create IAM roles). Deploy the zone
+# stack first (templates/zone.yaml), then this one with its HostedZoneId output. The template is sent inline to
+# CloudFormation, so it must stay under 51,200 bytes (scripts/tests/test-template-size.sh checks it).
+#
+# Parameters to pass:
+#   EnvType             dev (the default)
+#   HostedZoneId        output HostedZoneId of the zone stack
+#   AwsRegionGlobal     us-east-1 (this stack, the zone stack and the dns stack)
+#   AwsRegionPrimary    us-east-2
+#   AwsRegionSecondary  us-west-2
+#   PermissionsBoundaryArn  optional, leave empty for none
+# Example (placeholders only; add the five mandatory tags with --tags):
+#   aws cloudformation deploy --region us-east-1 --profile <owner-profile> \
+#     --stack-name stk-useast1-drdemo-bootstrap-dev --template-file templates/bootstrap.yaml \
+#     --capabilities CAPABILITY_NAMED_IAM \
+#     --parameter-overrides EnvType=dev HostedZoneId=<zone-id> AwsRegionGlobal=us-east-1 \
+#       AwsRegionPrimary=us-east-2 AwsRegionSecondary=us-west-2
 
 Metadata:
   cfn-lint:
@@ -14,514 +36,45 @@ Metadata:
 Parameters:
   EnvType:
     Type: String
-    Description: Environment tier.
+    Description: Environment name, used as the last part of every resource name and in the env-type tag.
     AllowedValues: [dev, prod]
-    Default: prod
-  CreateDeployRole:
-    Type: String
-    Description: Create the deploy role and execution role (true in us-east-1 only).
-    AllowedValues: ["true", "false"]
-    Default: "false"
-  GitHubOrg:
-    Type: String
-    Description: GitHub organization or user.
-    AllowedPattern: "^[A-Za-z0-9]([A-Za-z0-9-]{0,37}[A-Za-z0-9])?$"
-    ConstraintDescription: A GitHub owner name.
-  GitHubRepo:
-    Type: String
-    Description: GitHub repository name.
-    AllowedPattern: "^[A-Za-z0-9._-]{1,100}$"
-    ConstraintDescription: A GitHub repository name.
-  ExistingOidcProviderArn:
-    Type: String
-    Description: ARN of the GitHub OIDC provider. Required when CreateDeployRole is true.
-    AllowedPattern: "^(arn:aws[a-z-]*:iam::[0-9]{12}:oidc-provider/token\\.actions\\.githubusercontent\\.com)?$"
-    ConstraintDescription: Empty or the ARN of the token.actions.githubusercontent.com OIDC provider.
-    Default: ""
+    Default: dev
   PermissionsBoundaryArn:
     Type: String
-    Description: Optional permissions boundary ARN (D15).
+    Description: Optional permissions boundary ARN for the roles this execution role creates. Leave empty for none.
     AllowedPattern: "^(arn:aws[a-z-]*:iam::[0-9]{12}:policy/.+)?$"
     ConstraintDescription: Empty or the ARN of an IAM managed policy.
     Default: ""
   HostedZoneId:
     Type: String
-    Description: Public hosted zone id. Required when CreateDeployRole is true.
-    AllowedPattern: "^(Z[A-Z0-9]{5,31})?$"
-    ConstraintDescription: Empty or a Route 53 hosted zone id.
-    Default: ""
+    Description: Id of the public hosted zone of the demo (output HostedZoneId of the zone stack). The role can change records only there.
+    AllowedPattern: "^Z[A-Z0-9]{5,31}$"
+    ConstraintDescription: A Route 53 hosted zone id.
   AwsRegionGlobal:
     Type: String
-    Description: Global stack region. Required when CreateDeployRole is true.
-    AllowedPattern: "^([a-z]{2}-[a-z]+-[0-9])?$"
-    ConstraintDescription: Empty or a region name.
-    Default: ""
+    Description: Region of the bootstrap, zone and dns stacks (us-east-1).
+    AllowedPattern: "^[a-z]{2}-[a-z]+-[0-9]$"
+    ConstraintDescription: A region name.
   AwsRegionPrimary:
     Type: String
-    Description: Primary data region. Required when CreateDeployRole is true.
-    AllowedPattern: "^([a-z]{2}-[a-z]+-[0-9])?$"
-    ConstraintDescription: Empty or a region name.
-    Default: ""
+    Description: Primary data region (us-east-2).
+    AllowedPattern: "^[a-z]{2}-[a-z]+-[0-9]$"
+    ConstraintDescription: A region name.
   AwsRegionSecondary:
     Type: String
-    Description: Secondary data region. Required when CreateDeployRole is true.
-    AllowedPattern: "^([a-z]{2}-[a-z]+-[0-9])?$"
-    ConstraintDescription: Empty or a region name.
-    Default: ""
-
-Rules:
-  DeployRoleNeedsScopeValues:
-    RuleCondition: !Equals [!Ref CreateDeployRole, "true"]
-    Assertions:
-      - Assert: !Not [!Equals [!Ref HostedZoneId, ""]]
-        AssertDescription: HostedZoneId is required when CreateDeployRole is true.
-      - Assert: !Not [!Equals [!Ref AwsRegionGlobal, ""]]
-        AssertDescription: AwsRegionGlobal is required when CreateDeployRole is true.
-      - Assert: !Not [!Equals [!Ref AwsRegionPrimary, ""]]
-        AssertDescription: AwsRegionPrimary is required when CreateDeployRole is true.
-      - Assert: !Not [!Equals [!Ref AwsRegionSecondary, ""]]
-        AssertDescription: AwsRegionSecondary is required when CreateDeployRole is true.
-      - Assert: !Not [!Equals [!Ref ExistingOidcProviderArn, ""]]
-        AssertDescription: ExistingOidcProviderArn is required when CreateDeployRole is true (account baseline).
+    Description: Secondary data region (us-west-2).
+    AllowedPattern: "^[a-z]{2}-[a-z]+-[0-9]$"
+    ConstraintDescription: A region name.
 
 Conditions:
-  CreateRoles: !Equals [!Ref CreateDeployRole, "true"]
   HasBoundary: !Not [!Equals [!Ref PermissionsBoundaryArn, ""]]
 
 Resources:
-  ArtifactBucket:
-    Type: AWS::S3::Bucket
-    Metadata:
-      checkov:
-        skip:
-          - id: CKV_AWS_18
-            comment: "D09 - no access logs; artifacts are reproducible from Git"
-          - id: CKV_AWS_145
-            comment: "SSE-KMS with the AWS managed key aws/s3 by design (security design review 3.5)"
-          - id: CKV2_AWS_62
-            comment: "No consumer of bucket events"
-          - id: CKV_AWS_144
-            comment: "No cross-region replication; artifacts are rebuilt from Git per region"
-    Properties:
-      BucketName: !Join
-        - "-"
-        - - bckt
-          - !Join ["", !Split ["-", !Ref "AWS::Region"]]
-          - drdemo
-          - artifacts
-          - !Ref "AWS::AccountId"
-          - !Ref EnvType
-      PublicAccessBlockConfiguration:
-        BlockPublicAcls: true
-        BlockPublicPolicy: true
-        IgnorePublicAcls: true
-        RestrictPublicBuckets: true
-      OwnershipControls:
-        Rules:
-          - ObjectOwnership: BucketOwnerEnforced
-      VersioningConfiguration:
-        Status: Enabled
-      BucketEncryption:
-        ServerSideEncryptionConfiguration:
-          - BucketKeyEnabled: true
-            ServerSideEncryptionByDefault:
-              SSEAlgorithm: aws:kms
-      LifecycleConfiguration:
-        Rules:
-          - Id: expire-artifacts
-            Status: Enabled
-            ExpirationInDays: 30
-            NoncurrentVersionExpiration:
-              NoncurrentDays: 30
-            AbortIncompleteMultipartUpload:
-              DaysAfterInitiation: 7
-      Tags:
-        - { Key: team-owner, Value: nube-segura }
-        - { Key: project-name, Value: aws-multi-region-aurora-failover-active-passive }
-        - { Key: app-name, Value: dr-demo }
-        - { Key: repo-name, Value: aws-multi-region-aurora-failover-active-passive }
-        - { Key: env-type, Value: !Ref EnvType }
-        - { Key: sec-confidenciality, Value: internal }
-        - { Key: sec-integrity, Value: tolerable-impact }
-        - { Key: sec-avaliability, Value: tolerable-impact }
-        - { Key: sec-domain, Value: na }
-        - { Key: sec-pii, Value: na }
-        - { Key: sec-compliance, Value: na }
-
-  ArtifactBucketPolicy:
-    Type: AWS::S3::BucketPolicy
-    Properties:
-      Bucket: !Ref ArtifactBucket
-      PolicyDocument:
-        Version: "2012-10-17"
-        Statement:
-          - Sid: DenyInsecureTransport
-            Effect: Deny
-            Principal: "*"
-            Action: s3:*
-            Resource:
-              - !GetAtt ArtifactBucket.Arn
-              - !Sub "${ArtifactBucket.Arn}/*"
-            Condition:
-              Bool:
-                aws:SecureTransport: "false"
-
-  DeployRole:
-    Type: AWS::IAM::Role
-    Condition: CreateRoles
-    Properties:
-      RoleName: !Join
-        - "-"
-        - - iamr
-          - !Join ["", !Split ["-", !Ref "AWS::Region"]]
-          - drdemo
-          - deploy
-          - !Ref EnvType
-      Description: GitHub Actions deploy role (OIDC, repository and environment pinned)
-      MaxSessionDuration: 3600
-      PermissionsBoundary: !If [HasBoundary, !Ref PermissionsBoundaryArn, !Ref "AWS::NoValue"]
-      AssumeRolePolicyDocument:
-        Version: "2012-10-17"
-        Statement:
-          - Effect: Allow
-            Principal:
-              Federated: !Ref ExistingOidcProviderArn
-            Action: sts:AssumeRoleWithWebIdentity
-            Condition:
-              StringEquals:
-                token.actions.githubusercontent.com:aud: sts.amazonaws.com
-              StringLike:
-                token.actions.githubusercontent.com:sub:
-                  - !Sub "repo:${GitHubOrg}@*/${GitHubRepo}@*:environment:${EnvType}"
-                  - !Sub "repo:${GitHubOrg}/${GitHubRepo}:environment:${EnvType}"
-      Tags:
-        - { Key: team-owner, Value: nube-segura }
-        - { Key: project-name, Value: aws-multi-region-aurora-failover-active-passive }
-        - { Key: app-name, Value: dr-demo }
-        - { Key: repo-name, Value: aws-multi-region-aurora-failover-active-passive }
-        - { Key: env-type, Value: !Ref EnvType }
-
-  DeployPolicy:
-    Type: AWS::IAM::ManagedPolicy
-    Condition: CreateRoles
-    Properties:
-      ManagedPolicyName: !Join
-        - "-"
-        - - iamp
-          - !Join ["", !Split ["-", !Ref "AWS::Region"]]
-          - drdemo
-          - deploy
-          - !Ref EnvType
-      Description: Permissions of the GitHub Actions deploy role
-      Roles:
-        - !Ref DeployRole
-      PolicyDocument:
-        Version: "2012-10-17"
-        Statement:
-          - Sid: CloudFormationOnProjectStacks
-            Effect: Allow
-            Action:
-              - cloudformation:CreateStack
-              - cloudformation:UpdateStack
-              - cloudformation:DeleteStack
-              - cloudformation:DescribeStacks
-              - cloudformation:DescribeStackEvents
-              - cloudformation:DescribeStackResource
-              - cloudformation:DescribeStackResources
-              - cloudformation:ListStackResources
-              - cloudformation:GetTemplate
-              - cloudformation:GetTemplateSummary
-              - cloudformation:CreateChangeSet
-              - cloudformation:DescribeChangeSet
-              - cloudformation:ExecuteChangeSet
-              - cloudformation:DeleteChangeSet
-              - cloudformation:ListChangeSets
-              - cloudformation:TagResource
-              - cloudformation:UntagResource
-            Resource: !Sub "arn:${AWS::Partition}:cloudformation:*:${AWS::AccountId}:stack/stk-*-drdemo-*-${EnvType}/*"
-            Condition:
-              StringEquals:
-                aws:RequestedRegion:
-                  - !Ref AwsRegionGlobal
-                  - !Ref AwsRegionPrimary
-                  - !Ref AwsRegionSecondary
-          - Sid: CloudFormationSamTransform
-            Effect: Allow
-            Action: cloudformation:CreateChangeSet
-            Resource: !Sub "arn:${AWS::Partition}:cloudformation:*:aws:transform/Serverless-2016-10-31"
-          # Wildcard resource: ValidateTemplate has no resource-level permissions.
-          - Sid: WildcardValidateTemplate
-            Effect: Allow
-            Action: cloudformation:ValidateTemplate
-            Resource: "*"
-          - Sid: PassOnlyTheExecutionRoleToCloudFormation
-            Effect: Allow
-            Action: iam:PassRole
-            Resource: !GetAtt CfnExecRole.Arn
-            Condition:
-              StringEquals:
-                iam:PassedToService: cloudformation.amazonaws.com
-          - Sid: ArtifactBuckets
-            Effect: Allow
-            Action:
-              - s3:GetBucketLocation
-              - s3:ListBucket
-              - s3:ListBucketVersions
-              - s3:GetObject
-              - s3:PutObject
-              - s3:DeleteObject
-              - s3:DeleteObjectVersion
-            Resource:
-              - !Sub "arn:${AWS::Partition}:s3:::bckt-*-drdemo-artifacts-${AWS::AccountId}-${EnvType}"
-              - !Sub "arn:${AWS::Partition}:s3:::bckt-*-drdemo-artifacts-${AWS::AccountId}-${EnvType}/*"
-          - Sid: DashboardBucketPublishAndEmpty
-            Effect: Allow
-            Action:
-              - s3:GetBucketLocation
-              - s3:ListBucket
-              - s3:ListBucketVersions
-              - s3:GetObject
-              - s3:PutObject
-              - s3:DeleteObject
-              - s3:DeleteObjectVersion
-            Resource:
-              - !Sub "arn:${AWS::Partition}:s3:::bckt-*-drdemo-dashboard-${AWS::AccountId}-${EnvType}"
-              - !Sub "arn:${AWS::Partition}:s3:::bckt-*-drdemo-dashboard-${AWS::AccountId}-${EnvType}/*"
-              - !Sub "arn:${AWS::Partition}:s3:::bckt-*-drdemo-bank-${AWS::AccountId}-${EnvType}"
-              - !Sub "arn:${AWS::Partition}:s3:::bckt-*-drdemo-bank-${AWS::AccountId}-${EnvType}/*"
-          - Sid: DashboardInvalidation
-            Effect: Allow
-            Action:
-              - cloudfront:CreateInvalidation
-              - cloudfront:GetInvalidation
-            Resource: !Sub "arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/*"
-          # Wildcard resource: RDS Describe* calls do not support resource-level permissions for orderable options.
-          - Sid: WildcardRdsReadOnly
-            Effect: Allow
-            Action:
-              - rds:DescribeOrderableDBInstanceOptions
-              - rds:DescribeDBEngineVersions
-              - rds:DescribeGlobalClusters
-              - rds:DescribeDBClusters
-              - rds:DescribeDBInstances
-            Resource: "*"
-            Condition:
-              StringEquals:
-                aws:RequestedRegion:
-                  - !Ref AwsRegionPrimary
-                  - !Ref AwsRegionSecondary
-          - Sid: DestroyClusterActions
-            Effect: Allow
-            Action:
-              - rds:ModifyDBCluster
-              - rds:RemoveFromGlobalCluster
-            Resource: !Sub "arn:${AWS::Partition}:rds:*:${AWS::AccountId}:cluster:rdsc-*-drdemo-${EnvType}"
-            Condition:
-              StringEquals:
-                aws:RequestedRegion:
-                  - !Ref AwsRegionPrimary
-                  - !Ref AwsRegionSecondary
-          - Sid: DestroyGlobalClusterActions
-            Effect: Allow
-            Action:
-              - rds:ModifyGlobalCluster
-              - rds:RemoveFromGlobalCluster
-            Resource: !Sub "arn:${AWS::Partition}:rds::${AWS::AccountId}:global-cluster:rdsg-*-drdemo-${EnvType}"
-          - Sid: DrillSwitchoverGlobalCluster
-            Effect: Allow
-            Action: rds:SwitchoverGlobalCluster
-            Resource:
-              - !Sub "arn:${AWS::Partition}:rds::${AWS::AccountId}:global-cluster:rdsg-*-drdemo-${EnvType}"
-              - !Sub "arn:${AWS::Partition}:rds:*:${AWS::AccountId}:cluster:rdsc-*-drdemo-${EnvType}"
-            Condition:
-              StringEquals:
-                aws:RequestedRegion:
-                  - !Ref AwsRegionPrimary
-                  - !Ref AwsRegionSecondary
-          - Sid: DrillLambdaConcurrencyFence
-            Effect: Allow
-            Action:
-              - lambda:PutFunctionConcurrency
-              - lambda:DeleteFunctionConcurrency
-              - lambda:GetFunctionConcurrency
-              - lambda:GetFunctionConfiguration
-            Resource: !Sub "arn:${AWS::Partition}:lambda:*:${AWS::AccountId}:function:fnc-*-drdemo-*-${EnvType}"
-            Condition:
-              StringEquals:
-                aws:RequestedRegion:
-                  - !Ref AwsRegionPrimary
-                  - !Ref AwsRegionSecondary
-          # Wildcard resource: GetMetricStatistics has no resource-level permissions.
-          - Sid: WildcardCloudWatchGetMetricStatistics
-            Effect: Allow
-            Action: cloudwatch:GetMetricStatistics
-            Resource: "*"
-            Condition:
-              StringEquals:
-                aws:RequestedRegion:
-                  - !Ref AwsRegionPrimary
-                  - !Ref AwsRegionSecondary
-          - Sid: SchemaBootstrapDataApi
-            Effect: Allow
-            Action: rds-data:ExecuteStatement
-            Resource: !Sub "arn:${AWS::Partition}:rds:${AwsRegionPrimary}:${AWS::AccountId}:cluster:rdsc-*-drdemo-${EnvType}"
-          - Sid: SchemaBootstrapReadMasterSecret
-            Effect: Allow
-            Action: secretsmanager:GetSecretValue
-            Resource: !Sub "arn:${AWS::Partition}:secretsmanager:${AwsRegionPrimary}:${AWS::AccountId}:secret:sm-*-drdemo-master-${EnvType}-*"
-          - Sid: SchemaBootstrapDecryptMasterSecret
-            Effect: Allow
-            Action: kms:Decrypt
-            Resource: !Sub "arn:${AWS::Partition}:kms:${AwsRegionPrimary}:${AWS::AccountId}:key/*"
-            Condition:
-              StringEquals:
-                kms:ViaService: !Sub "secretsmanager.${AwsRegionPrimary}.amazonaws.com"
-              ForAnyValue:StringLike:
-                kms:ResourceAliases: !Sub "alias/kms-*-drdemo-*-${EnvType}"
-          # Wildcard resource: read-only leftover listing has no resource-level scoping.
-          - Sid: WildcardLeftoverListing
-            Effect: Allow
-            Action:
-              - rds:DescribeDBClusterSnapshots
-              - kms:DescribeKey
-              - secretsmanager:ListSecrets
-              - logs:DescribeLogGroups
-            Resource: "*"
-            Condition:
-              StringEquals:
-                aws:RequestedRegion:
-                  - !Ref AwsRegionPrimary
-                  - !Ref AwsRegionSecondary
-          - Sid: LeftoverListingRecordSets
-            Effect: Allow
-            Action: route53:ListResourceRecordSets
-            Resource: !Sub "arn:${AWS::Partition}:route53:::hostedzone/${HostedZoneId}"
-          - Sid: CognitoDeployAndDestroyManagement
-            Effect: Allow
-            Action:
-              - ssm:GetParameter
-              - ssm:GetParameters
-              - cognito-idp:DescribeUserPool
-            Resource:
-              - !Sub "arn:${AWS::Partition}:ssm:*:${AWS::AccountId}:parameter/drdemo/${EnvType}/cognito/*"
-              - !Sub "arn:${AWS::Partition}:cognito-idp:*:${AWS::AccountId}:userpool/*"
-            Condition:
-              StringEquals:
-                aws:RequestedRegion:
-                  - !Ref AwsRegionPrimary
-                  - !Ref AwsRegionSecondary
-
-  # Second managed policy of the deploy role (DeployPolicy is close to the 6,144 character limit of a managed policy):
-  # what scripts/destroy.sh needs beyond the stack calls: final snapshot deletion, scheduling of the two retained Cognito
-  # KMS keys, and the read-only leftover check (scripts/lib/leftovers.sh). Nothing here creates or changes a resource.
-  DeployDestroyPolicy:
-    Type: AWS::IAM::ManagedPolicy
-    Condition: CreateRoles
-    Properties:
-      ManagedPolicyName: !Join
-        - "-"
-        - - iamp
-          - !Join ["", !Split ["-", !Ref "AWS::Region"]]
-          - drdemo
-          - destroy
-          - !Ref EnvType
-      Description: Teardown permissions of the GitHub Actions deploy role (final snapshots, retained KMS keys, leftover check)
-      Roles:
-        - !Ref DeployRole
-      PolicyDocument:
-        Version: "2012-10-17"
-        Statement:
-          - Sid: DestroyFinalClusterSnapshots
-            Effect: Allow
-            Action: rds:DeleteDBClusterSnapshot
-            Resource: !Sub "arn:${AWS::Partition}:rds:*:${AWS::AccountId}:cluster-snapshot:stk-*-drdemo-database-${EnvType}-*"
-            Condition:
-              StringEquals:
-                aws:RequestedRegion:
-                  - !Ref AwsRegionPrimary
-                  - !Ref AwsRegionSecondary
-          # The two Cognito keys are retained by their stack and scheduled by the destroy; only keys of this project.
-          - Sid: DestroyScheduleRetainedKeys
-            Effect: Allow
-            Action: kms:ScheduleKeyDeletion
-            Resource: !Sub "arn:${AWS::Partition}:kms:*:${AWS::AccountId}:key/*"
-            Condition:
-              StringEquals:
-                aws:ResourceTag/repo-name: aws-multi-region-aurora-failover-active-passive
-                aws:RequestedRegion:
-                  - !Ref AwsRegionPrimary
-                  - !Ref AwsRegionSecondary
-          # Wildcard resource: the tagging API has no resource-level permissions. The global region is included.
-          - Sid: LeftoverTaggedResources
-            Effect: Allow
-            Action: tag:GetResources
-            Resource: "*"
-            Condition:
-              StringEquals:
-                aws:RequestedRegion:
-                  - !Ref AwsRegionPrimary
-                  - !Ref AwsRegionSecondary
-                  - !Ref AwsRegionGlobal
-          # Wildcard resource: these Describe calls have no resource-level permissions (existence checks of the leftover check).
-          - Sid: LeftoverExistenceDescribe
-            Effect: Allow
-            Action:
-              - rds:DescribeDBSubnetGroups
-              - rds:DescribeDBClusterParameterGroups
-              - cloudwatch:DescribeAlarms
-              - ec2:DescribeVpcs
-              - ec2:DescribeSubnets
-              - ec2:DescribeSecurityGroups
-              - ec2:DescribeRouteTables
-            Resource: "*"
-            Condition:
-              StringEquals:
-                aws:RequestedRegion:
-                  - !Ref AwsRegionPrimary
-                  - !Ref AwsRegionSecondary
-          - Sid: LeftoverExistenceRegional
-            Effect: Allow
-            Action:
-              - acm:DescribeCertificate
-              - sns:GetTopicAttributes
-              - secretsmanager:DescribeSecret
-              - ssm:GetParameter
-              - apigateway:GET
-            Resource:
-              - !Sub "arn:${AWS::Partition}:acm:*:${AWS::AccountId}:certificate/*"
-              - !Sub "arn:${AWS::Partition}:sns:*:${AWS::AccountId}:*"
-              - !Sub "arn:${AWS::Partition}:secretsmanager:*:${AWS::AccountId}:secret:sm-*-drdemo-*"
-              - !Sub "arn:${AWS::Partition}:ssm:*:${AWS::AccountId}:parameter/drdemo/*"
-              - !Sub "arn:${AWS::Partition}:apigateway:*::/restapis/*"
-            Condition:
-              StringEquals:
-                aws:RequestedRegion:
-                  - !Ref AwsRegionPrimary
-                  - !Ref AwsRegionSecondary
-          # s3:ListBucket is what head-bucket needs; limited to the project bucket names.
-          - Sid: LeftoverExistenceBuckets
-            Effect: Allow
-            Action: s3:ListBucket
-            Resource: !Sub "arn:${AWS::Partition}:s3:::bckt-*-drdemo-*-${AWS::AccountId}-${EnvType}"
-          - Sid: LeftoverExistenceCloudFront
-            Effect: Allow
-            Action: cloudfront:GetDistribution
-            Resource: !Sub "arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/*"
-          - Sid: LeftoverExistenceIam
-            Effect: Allow
-            Action:
-              - iam:GetRole
-              - iam:GetPolicy
-            Resource:
-              - !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/iamr-*-drdemo-*-${EnvType}"
-              - !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/iamp-*-drdemo-*-${EnvType}"
-
   # ---------------------------------------------------------------------------------------------
   # CloudFormation execution role: creates the stacks' resources. Trusted only by CloudFormation.
   # ---------------------------------------------------------------------------------------------
   CfnExecRole:
     Type: AWS::IAM::Role
-    Condition: CreateRoles
     Properties:
       RoleName: !Join
         - "-"
@@ -552,10 +105,9 @@ Resources:
         - { Key: repo-name, Value: aws-multi-region-aurora-failover-active-passive }
         - { Key: env-type, Value: !Ref EnvType }
 
-  # Part 1 of 4: network and database (stacks: database).
+  # Part 1 of 4: network and database (stacks: network, database).
   CfnExecDataPolicy:
     Type: AWS::IAM::ManagedPolicy
-    Condition: CreateRoles
     Properties:
       ManagedPolicyName: !Join
         - "-"
@@ -570,9 +122,9 @@ Resources:
       PolicyDocument:
         Version: "2012-10-17"
         Statement:
-          # Wildcard resource (D17-like): EC2 networking create/describe actions do not support resource-level
+          # Wildcard resource: EC2 networking create/describe actions do not support resource-level
           # name scoping (the name is a tag). Limited by region and by an explicit action list (no internet
-          # gateway, NAT, endpoint, peering or address actions: design constraint C32).
+          # gateway, NAT, endpoint, peering or address actions).
           - Sid: WildcardEc2Networking
             Effect: Allow
             Action:
@@ -689,9 +241,9 @@ Resources:
                   - cognito-idp.amazonaws.com
                   - mrk.kms.amazonaws.com
 
+  # Part 2 of 4: encryption keys, certificates, secrets and the IAM roles of the stacks.
   CfnExecSecurityPolicy:
     Type: AWS::IAM::ManagedPolicy
-    Condition: CreateRoles
     Properties:
       ManagedPolicyName: !Join
         - "-"
@@ -719,7 +271,7 @@ Resources:
                 aws:RequestedRegion:
                   - !Ref AwsRegionPrimary
                   - !Ref AwsRegionSecondary
-          # Wildcard resource: kms:ListAliases has no resource type; the AWS::KMS::Alias handler calls it (D17).
+          # Wildcard resource: kms:ListAliases has no resource type; the AWS::KMS::Alias handler calls it.
           - Sid: WildcardKmsListAliases
             Effect: Allow
             Action: kms:ListAliases
@@ -889,7 +441,6 @@ Resources:
               - iam:PutRolePermissionsBoundary
               - iam:DeleteRolePermissionsBoundary
             Resource:
-              - !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/iamr-*-drdemo-deploy-${EnvType}"
               - !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/iamr-*-drdemo-cfnexec-${EnvType}"
           # Resource "*" on a Deny only: nobody holding this policy may add or remove a boundary on any role.
           - Sid: DenyRemovingBoundaryFromProjectRoles
@@ -902,7 +453,6 @@ Resources:
   # Part 3 of 4: compute, API and observability (stacks: api, database alarms).
   CfnExecAppPolicy:
     Type: AWS::IAM::ManagedPolicy
-    Condition: CreateRoles
     Properties:
       ManagedPolicyName: !Join
         - "-"
@@ -1055,10 +605,12 @@ Resources:
                 aws:RequestedRegion:
                   - !Ref AwsRegionPrimary
                   - !Ref AwsRegionSecondary
+          # SAM uploads the api template and the Lambda code to the account baseline artifact bucket of each data
+          # region. Only the objects under this project's stack-name prefix can be read, nothing else in the bucket.
           - Sid: ReadArtifactsForCodeAndTemplates
             Effect: Allow
             Action: s3:GetObject
-            Resource: !Sub "arn:${AWS::Partition}:s3:::bckt-*-drdemo-artifacts-${AWS::AccountId}-${EnvType}/*"
+            Resource: !Sub "arn:${AWS::Partition}:s3:::bckt-addons-sam-artifacts-org-${AWS::AccountId}-*-an/stk-*-drdemo-*-${EnvType}/*"
           # Wildcard resource: CreateUserPool and ListUserPoolReplicas cannot be scoped to a pool that does not exist yet.
           - Sid: WildcardCognitoCreateUserPool
             Effect: Allow
@@ -1115,10 +667,9 @@ Resources:
                   - !Ref AwsRegionPrimary
                   - !Ref AwsRegionSecondary
 
-  # Part 4 of 4: global edge, DNS and buckets (stacks: edge, dns, bootstrap in data regions).
+  # Part 4 of 4: static-site buckets, CloudFront and Route 53 (stacks: edge, dns).
   CfnExecEdgePolicy:
     Type: AWS::IAM::ManagedPolicy
-    Condition: CreateRoles
     Properties:
       ManagedPolicyName: !Join
         - "-"
@@ -1184,15 +735,19 @@ Resources:
               - cloudfront:UpdateOriginAccessControl
               - cloudfront:DeleteOriginAccessControl
             Resource: !Sub "arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:origin-access-control/*"
-          # Wildcard resource: response headers policy actions and the cache policy lookup used when a
-          # distribution is created have no resource-level scoping in IAM.
+          - Sid: CloudFrontResponseHeadersPolicies
+            Effect: Allow
+            Action:
+              - cloudfront:GetResponseHeadersPolicy
+              - cloudfront:UpdateResponseHeadersPolicy
+              - cloudfront:DeleteResponseHeadersPolicy
+            Resource: !Sub "arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:response-headers-policy/*"
+          # Wildcard resource: creating a response headers policy and listing cache policies have no resource-level
+          # scoping in IAM. GetCachePolicy could be scoped; it stays here on purpose (read-only, AWS managed policy).
           - Sid: WildcardCloudFrontPolicies
             Effect: Allow
             Action:
               - cloudfront:CreateResponseHeadersPolicy
-              - cloudfront:GetResponseHeadersPolicy
-              - cloudfront:UpdateResponseHeadersPolicy
-              - cloudfront:DeleteResponseHeadersPolicy
               - cloudfront:GetCachePolicy
               - cloudfront:ListCachePolicies
             Resource: "*"
@@ -1214,14 +769,6 @@ Resources:
             Resource: "*"
 
 Outputs:
-  ArtifactBucketName:
-    Description: SAM artifact bucket of this region.
-    Value: !Ref ArtifactBucket
-  DeployRoleArn:
-    Condition: CreateRoles
-    Description: Role that GitHub Actions assumes through OIDC.
-    Value: !GetAtt DeployRole.Arn
   CfnExecRoleArn:
-    Condition: CreateRoles
-    Description: CloudFormation execution role passed with --role-arn.
+    Description: CloudFormation execution role passed with --role-arn by the deploy and destroy scripts.
     Value: !GetAtt CfnExecRole.Arn

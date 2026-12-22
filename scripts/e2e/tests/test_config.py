@@ -14,7 +14,7 @@ BASE = {
     "AWS_REGION_PRIMARY": "us-east-2",
     "AWS_REGION_SECONDARY": "us-west-2",
     "AWS_REGION_GLOBAL": "us-east-1",
-    "ENV_TYPE": "prod",
+    "ENV_TYPE": "dev",
 }
 
 
@@ -44,7 +44,7 @@ def test_process_environment_wins_over_file(tmp_path: Path) -> None:
 
 
 def test_environment_alone_is_enough(tmp_path: Path) -> None:
-    assert load_settings(tmp_path, BASE).env_type == "prod"
+    assert load_settings(tmp_path, BASE).env_type == "dev"
 
 
 def test_missing_keys_are_all_named_without_values(tmp_path: Path) -> None:

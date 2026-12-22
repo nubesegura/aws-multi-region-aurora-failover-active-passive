@@ -1,6 +1,6 @@
 # ADR 0018: Region realignment of the Cognito, edge, bootstrap and dns stacks
 
-- Status: accepted (deployed on 2026-11-10 with spec 002)
+- Status: accepted (deployed on 2026-11-10 with ADR 0017)
 - Date: 2026-11-10
 
 ## Context

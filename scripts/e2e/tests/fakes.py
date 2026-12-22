@@ -21,7 +21,7 @@ def make_settings() -> Settings:
         region_primary="us-east-2",
         region_secondary="us-west-2",
         region_global="us-east-1",
-        env_type="prod",
+        env_type="dev",
     )
 
 

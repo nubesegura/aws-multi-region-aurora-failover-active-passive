@@ -65,15 +65,15 @@ def test_unsafe_text_is_refused(text: str, expected: str) -> None:
         "idempotency 3f2b8c1e-9d4a-4c7e-8b6a-1a2b3c4d5e6f",
         "failover to-secondary took 312.5 s",
         "cognito-idp.us-west-2.amazonaws.com",
-        "stk-useast1-drdemo-edge-prod UPDATE_COMPLETE",
+        "stk-useast1-drdemo-edge-dev UPDATE_COMPLETE",
         "1234567890123 epoch ms",
         "request 3f2b8c1e-9d4a-4c7e-8b6a-123456789012 ok",
         "key 3F2B8C1E-9D4A-4C7E-8B6A-123456789012",
         "reports/e2e/2026-11-11T10-00-00Z/run.log",
         "written to reports/e2e/2026-11-11T10-00-00Z/timeline.json ok",
         "path=reports/e2e/2026-11-11T10-00-00Z/report.md",
-        "fnc-uswest2-drdemo-create-transaction-prod",
-        "stk-useast2-drdemo-api-prod",
+        "fnc-uswest2-drdemo-create-transaction-dev",
+        "stk-useast2-drdemo-api-dev",
         "",
     ],
 )
@@ -101,7 +101,7 @@ def test_a_long_lowercase_word_is_refused_as_opaque(text: str) -> None:
     "text",
     [
         "name " + "-".join(["x" * 32, "z" * 32]),
-        "stk-useast2-drdemo-" + "x" * 32 + "-prod-extra",
+        "stk-useast2-drdemo-" + "x" * 32 + "-dev-extra",
         "q" * 32 + "-" + "9" * 30,
     ],
 )

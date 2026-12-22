@@ -10,7 +10,7 @@ Description: >-
 Parameters:
   EnvType:
     Type: String
-    Default: prod
+    Default: dev
     AllowedValues: [dev, prod]
     Description: Environment tier, used in names and in the env-type tag. Project rule is dev and prod only.
   Role:
@@ -48,7 +48,7 @@ Parameters:
     AllowedValues: ['true', 'false']
     Description: >-
       RDS Data API (EnableHttpEndpoint), primary only. Set to true by the deploy script only for the one-time schema
-      bootstrap, then back to false by a stack update before any drill (threat model T-MASTER, D23).
+      bootstrap, then back to false by a stack update before any drill (the master user must not stay reachable through the Data API).
   VpcId:
     Type: AWS::EC2::VPC::Id
     Description: VPC of this region (network stack output VpcId).

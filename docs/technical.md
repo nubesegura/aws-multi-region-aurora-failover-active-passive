@@ -1,8 +1,8 @@
 # Technical documentation
 
 How the DR demo is built. Architecture diagrams and the security summary are in [architecture.md](architecture.md); user
-view in [functional.md](functional.md); the drill in [dr-runbook.md](dr-runbook.md). The baseline stacks were deployed to one AWS account
-on 2026-10-14 and checked read-only afterwards; the Cognito authentication of spec 002 and the region realignment were deployed on
+view in [functional.md](functional.md); the drill in [dr-runbook.md](dr-runbook.md). The baseline stacks were first deployed to a previous AWS account
+on 2026-10-14 and checked read-only afterwards; the Cognito authentication (ADR 0017) and the region realignment were deployed on
 2026-11-10 ([ADR 0017](adr/0017-cognito-multi-region-replication.md), [ADR 0018](adr/0018-region-realignment.md)); AWS behaviour that was not observed is said so in the README
 ([What was and was not verified](../README.md#what-was-and-was-not-verified)).
 
@@ -17,39 +17,40 @@ on 2026-10-14 and checked read-only afterwards; the Cognito authentication of sp
 | Identity | Cognito User Pool in `us-east-2` replicated to `us-west-2` (Multi-Region Replication), customer managed KMS multi-region key ([ADR 0017](adr/0017-cognito-multi-region-replication.md)) |
 | DNS | Route 53 weighted alias records 255 / 0, changed by a script or the `failover` workflow ([ADR 0003](adr/0003-manual-weighted-routing.md)) |
 | Sites | Two static sites (HTML, CSS, JavaScript modules, no build step): the online banking app `src/bank/` and the read-only monitoring dashboard `src/dashboard/`, each in a private S3 bucket behind its own CloudFront distribution (OAC) |
-| Delivery | GitHub Actions with OIDC (organization role), Environment `prod`, bash scripts under `scripts/` |
+| Delivery | GitHub Actions with OIDC (account baseline deploy role), Environment `dev`, bash scripts under `scripts/` |
 | Tests | pytest with a coverage gate of 85 percent (287 tests, 99 percent at the last recorded run, 2026-10-13), `ruff`, `mypy --strict`, `import-linter`, `node --test` for both sites |
 
 ## Components
 
 ### Stacks
 
-Stack name pattern: `stk-<region without dashes>-drdemo-<stack>-prod`, for example `stk-useast2-drdemo-database-prod`.
+Stack name pattern: `stk-<region without dashes>-drdemo-<stack>-dev`, for example `stk-useast2-drdemo-database-dev`.
 Values move between stacks as parameters read by `scripts/deploy.sh` from stack outputs; there are no CloudFormation
-exports, so each stack can be deleted on its own. Thirteen stacks belong to the project: the global bootstrap, and per data region `bootstrap`,
+exports, so each stack can be deleted on its own. Twelve stacks belong to the project: the global `zone` and `bootstrap`, and per data region
 `cognito`, `network`, `database` and `api`, plus `edge` and `dns`.
 
 | Stack | Template | Region | Contents | Key outputs |
 |---|---|---|---|---|
-| bootstrap (global) | `bootstrap.yaml` | global region (`us-east-1`), **by hand once, with a change set** | Artifact bucket, CloudFormation execution role and policies, dedicated deploy role (not used) | `DeployRoleArn`, `CfnExecRoleArn`, `ArtifactBucketName` |
-| bootstrap (data) | `bootstrap.yaml` | each data region, by the workflow | Artifact bucket | `ArtifactBucketName` |
-| cognito | `cognito.yaml` | primary region (pool, KMS multi-region key, app clients, replica declaration) and replica region (KMS replica key, regional attachment); both write their IDs to SSM `/drdemo/prod/cognito/*` | Customer managed KMS multi-region key, User Pool, two app clients, `UserPoolReplica`, replica key, `UserPoolRegionalConfigurationAttachment`, SSM parameters | `UserPoolId`, `UserPoolArn`, `BankClientId`, `DashboardClientId`, `KmsKeyArn` |
+| zone (global) | `zone.yaml` | global region (`us-east-1`), **by hand once** | Public hosted zone `drdemo.nube-segura.com` (the delegated subzone of the demo) | `HostedZoneId`, `NameServers` |
+| bootstrap (global) | `bootstrap.yaml` | global region (`us-east-1`), **by hand once, with a change set**, after `zone` | CloudFormation execution role and its four managed policies (about 33 KB, sent inline) | `CfnExecRoleArn` |
+| cognito | `cognito.yaml` | primary region (pool, KMS multi-region key, app clients, replica declaration) and replica region (KMS replica key, regional attachment); both write their IDs to SSM `/drdemo/dev/cognito/*` | Customer managed KMS multi-region key, User Pool, two app clients, `UserPoolReplica`, replica key, `UserPoolRegionalConfigurationAttachment`, SSM parameters | `UserPoolId`, `UserPoolArn`, `BankClientId`, `DashboardClientId`, `KmsKeyArn` |
 | network | `network.yaml` | each data region | VPC, two private subnets, two route tables | `VpcId`, `VpcCidr`, `PrivateSubnetIds` |
 | database | `database.yaml` | each data region (`Role` primary or secondary **at creation**) | KMS key, security groups `sgp-*`, subnet group, cluster parameter group, global cluster and master secret (primary only), cluster and one instance, log group, SNS topic, alarms (replication lag, CPU, connections) | `DbClusterIdentifier`, `DbClusterArn`, `DbClusterEndpoint`, `DbClusterResourceId`, `LambdaSecurityGroupId`, `KmsKeyArn`, `AlertTopicArn`, `GlobalClusterIdentifier`, `MasterSecretArn` (primary) |
 | api | `api.yaml` (SAM) | each data region | REST API with Cognito authorizer, six functions with one role each, log groups, custom domain with ACM certificate, base path mapping, alarms | `RegionalDomainName`, `RegionalHostedZoneId`, `ApiId`, `CertificateArn` |
 | edge | `edge.yaml` | primary region (`us-east-2`) | Two private buckets, two CloudFront distributions, shared OAC and response headers policy (HSTS, CSP) | `DashboardBucketName`, `DistributionId`, `DistributionDomainName`, `BankBucketName`, `BankDistributionId`, `BankDistributionDomainName` |
 | dns | `dns.yaml` | global region (`us-east-1`, stays there so the weight switch survives a `us-east-2` outage) | Two weighted alias records (`use2`, `usw2`) | `ApiFqdn` |
 
-**Not in this project.** The GitHub OIDC provider and the API Gateway CloudWatch Logs role and account setting of each data
-region are account-wide resources from the repository `nubesegura-accounts-baseline` (`templates/iam.yaml`, stacks
-`stk-<region code>-baseline-iam-prod`). `scripts/deploy.sh` only checks that the API Gateway log role is set
-([ADR 0016](adr/0016-organization-github-role-and-account-baseline.md)).
+**Not in this project.** The account baseline provides the GitHub OIDC provider and the deploy role (secret `AWS_ROLE_ARN`), the API Gateway
+CloudWatch Logs role and account setting of each data region, and the SAM artifact bucket of each data region. `scripts/deploy.sh`
+checks that the API Gateway log role is set and that both buckets are reachable; `sam deploy` uploads under the prefix `<stack name>/` and the
+execution role may read only that prefix. The destroy deletes only those objects, never the buckets
+([ADR 0016](adr/0016-organization-github-role-and-account-baseline.md), [ADR 0019](adr/0019-dev-account-environment-and-subzone.md)).
 
 Deploy order (`scripts/deploy.sh --steps ...`; the `deploy` workflow runs it in three groups, each after a fresh OIDC login):
 
 | Group | Steps |
 |---|---|
-| 1 | `bootstrap` (data regions), `edge`, `cognito`, `network`, `db-primary` |
+| 1 | `edge`, `cognito`, `network`, `db-primary` |
 | 2 | `db-secondary` |
 | 3 | `schema`, `api`, `dns`, `dashboard` (publishes both sites) |
 
@@ -57,33 +58,34 @@ The `edge` stack comes before `api` because the API needs the addresses of both 
 (`EnableReplica=false` creates the pool and the KMS keys, then `true` creates the replica; the primary pool's deletion protection is set last);
 it skips pass 1 when the replica already exists, because going back to `false` would delete it. The `api` step reads the regional Cognito
 values from SSM in each data region. The `network` stack comes before the
-database stacks, which receive the VPC and subnets as parameters. The global bootstrap stack is verified, never deployed, by the
-script; its execution role is passed to CloudFormation with `--role-arn`.
+database stacks, which receive the VPC and subnets as parameters. The global `zone` and `bootstrap` stacks are never deployed by the
+script: it verifies that `bootstrap` exists (its execution role is passed to CloudFormation with `--role-arn`) and, before any step, checks that the
+public DNS delegates `drdemo.nube-segura.com` to the name servers of the hosted zone `HOSTED_ZONE_ID` (needs `dig`).
 
 No physical resource name contains "primary", "secondary", "writer" or "reader": roles swap at runtime, so names carry
 the region only. The word "primary" in parameters (`PrimaryWeight`, `AWS_REGION_PRIMARY`) always means **the region
 that was primary at creation**, `us-east-2`.
 
-Resource name pattern: `<acronym>-<region without dashes>-drdemo-<descriptor>-prod`. Examples (the full list is the inventory in
+Resource name pattern: `<acronym>-<region without dashes>-drdemo-<descriptor>-dev`. Examples (the full list is the inventory in
 [architecture.md](architecture.md#resource-inventory)):
 
 | Resource | Name |
 |---|---|
-| VPC, subnets | `vpc-useast2-drdemo-prod`, `snet-useast2-drdemo-az1-prod` |
-| Security groups | `sgp-useast2-drdemo-lambda-prod`, `sgp-useast2-drdemo-db-prod` |
-| Aurora cluster, instance | `rdsc-useast2-drdemo-prod`, `rds-useast2-drdemo-prod` |
-| Global cluster (created by the us-east-2 database stack) | `rdsg-useast2-drdemo-prod` |
-| Functions | `fnc-useast2-drdemo-create-transaction-prod`, `...-list-transactions-...`, `...-get-stats-...`, `...-get-health-...`, `...-get-account-...`, `...-get-consistency-...` |
-| IAM roles, managed policies | `iamr-useast2-drdemo-create-transaction-prod` (one per function), `iamr-useast1-drdemo-cfnexec-prod`, `iamp-useast1-drdemo-cfnexec-app-prod` |
-| API, authorizer | `apig-useast2-drdemo-prod`, `apiga-useast2-drdemo-cognito-prod` (and `uswest2`) |
-| Cognito pool, app clients, KMS key | `cgnp-useast2-drdemo-prod`, `cgnc-useast2-drdemo-bank-prod`, `cgnc-useast2-drdemo-dash-prod`, `alias/kms-useast2-drdemo-cognito-prod` |
-| Alarm topic | `sns-useast2-drdemo-alerts-prod` |
-| Master secret | `sm-useast2-drdemo-master-prod-<suffix>` |
-| Buckets | `bckt-useast2-drdemo-dashboard-<account-id>-prod`, `bckt-useast2-drdemo-bank-<account-id>-prod`, `bckt-<region>-drdemo-artifacts-<account-id>-prod` |
-| Distributions | `cfd-useast2-drdemo-dashboard-prod`, `cfd-useast2-drdemo-bank-prod` |
+| VPC, subnets | `vpc-useast2-drdemo-dev`, `snet-useast2-drdemo-az1-dev` |
+| Security groups | `sgp-useast2-drdemo-lambda-dev`, `sgp-useast2-drdemo-db-dev` |
+| Aurora cluster, instance | `rdsc-useast2-drdemo-dev`, `rds-useast2-drdemo-dev` |
+| Global cluster (created by the us-east-2 database stack) | `rdsg-useast2-drdemo-dev` |
+| Functions | `fnc-useast2-drdemo-create-transaction-dev`, `...-list-transactions-...`, `...-get-stats-...`, `...-get-health-...`, `...-get-account-...`, `...-get-consistency-...` |
+| IAM roles, managed policies | `iamr-useast2-drdemo-create-transaction-dev` (one per function), `iamr-useast1-drdemo-cfnexec-dev`, `iamp-useast1-drdemo-cfnexec-app-dev` |
+| API, authorizer | `apig-useast2-drdemo-dev`, `apiga-useast2-drdemo-cognito-dev` (and `uswest2`) |
+| Cognito pool, app clients, KMS key | `cgnp-useast2-drdemo-dev`, `cgnc-useast2-drdemo-bank-dev`, `cgnc-useast2-drdemo-dash-dev`, `alias/kms-useast2-drdemo-cognito-dev` |
+| Alarm topic | `sns-useast2-drdemo-alerts-dev` |
+| Master secret | `sm-useast2-drdemo-master-dev-<suffix>` |
+| Buckets | `bckt-useast2-drdemo-dashboard-<account-id>-dev`, `bckt-useast2-drdemo-bank-<account-id>-dev` |
+| Distributions | `cfd-useast2-drdemo-dashboard-dev`, `cfd-useast2-drdemo-bank-dev` |
 
 Mandatory tags on every taggable resource: `team-owner=nube-segura`, `project-name=aws-multi-region-aurora-failover-active-passive`, `app-name=dr-demo`,
-`repo-name=aws-multi-region-aurora-failover-active-passive`, `env-type=prod`. Data stores also carry the `sec-*` classification tags (internal, synthetic
+`repo-name=aws-multi-region-aurora-failover-active-passive`, `env-type=dev`. Data stores also carry the `sec-*` classification tags (internal, synthetic
 data, no PII). The `UserPoolTagsAtCreate` of the Cognito replica (`templates/cognito.yaml`) carries the same current tags; it is create-only, so
 changing it on a live replica replaces the replica pool (do not edit it while a replica exists). The cognito step of `scripts/deploy.sh`
 still applies the current tags to the replica pool with `cognito-idp tag-resource`. Both Cognito KMS keys have `DeletionPolicy: Retain`
@@ -125,7 +127,7 @@ Database connection behaviour ([ADR 0013](adr/0013-connection-discard-and-single
 - Functions and Aurora live in two private subnets per region (the `network` stack: `10.40.0.0/24` in us-east-2,
   `10.41.0.0/24` in us-west-2, /25 subnets). There is no internet gateway, NAT gateway, VPC endpoint, public address or peering
   anywhere (CI greps for them). Functions never call AWS APIs from the VPC; the IAM authentication token is computed locally.
-- The database security group `sgp-<rc>-drdemo-db-prod` accepts port 5432 only from the Lambda group `sgp-<rc>-drdemo-lambda-prod`;
+- The database security group `sgp-<rc>-drdemo-db-dev` accepts port 5432 only from the Lambda group `sgp-<rc>-drdemo-lambda-dev`;
   the Lambda group has no ingress and can only reach the database group.
 - Aurora: encrypted with a customer managed key per region (rotation on, 30-day deletion window), not publicly
   accessible, `rds.force_ssl=1`, IAM database authentication on, backup retention 1 day, deletion protection driven by the
@@ -141,12 +143,12 @@ Database connection behaviour ([ADR 0013](adr/0013-connection-discard-and-single
 - Sites: private buckets (all public access blocked, TLS-only policy), CloudFront OAC, CSP
   `default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' https://<api domain> https://cognito-idp.<primary region>.amazonaws.com https://cognito-idp.<replica region>.amazonaws.com; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
   HSTS, no inline code, tokens only in `sessionStorage`. `'self'` is needed so a page can load its own `config.json`.
-- Delivery: the workflows assume the organization role `github-actions-terraform-prod-role` (secret `AWS_ROLE_ARN`) through OIDC and run
-  from `main` in the `prod` Environment; CloudFormation uses the execution role `iamr-useast1-drdemo-cfnexec-prod`. Details and
+- Delivery: the workflows assume the account baseline deploy role (secret `AWS_ROLE_ARN`) through OIDC and run
+  from `main` in the `dev` Environment; CloudFormation uses the execution role `iamr-useast1-drdemo-cfnexec-dev`. Details and
   reasons: [ADR 0016](adr/0016-organization-github-role-and-account-baseline.md).
 - Cognito: `ESSENTIALS` tier, administrator-created users only, min. 12-character complex password, ID and access tokens 15 minutes, refresh
-  token 24 hours, pool encrypted with a customer managed KMS multi-region key, pool deletion protection `ACTIVE` after creation
-  (`INACTIVE` only during the first create and the teardown).
+  token 24 hours, pool encrypted with a customer managed KMS multi-region key, pool deletion protection set by `parameters/dev.json`
+  (`INACTIVE` in dev; `ACTIVE` would be the steady state of a long-lived environment).
 - Accepted deviations from the team baseline (local Cognito users without federation, no WAF on CloudFront or API Gateway, no Multi-AZ, one-day backups, default CloudFront
   certificate, IAM database authentication, a broad execution role) are recorded in the ADRs and in the comments of the templates.
 
@@ -195,7 +197,7 @@ the master password of a global database) and is used only by the one-time schem
 
 ## API
 
-Base URL: `https://<API_DOMAIN_NAME>` (the base path mapping has no prefix; the stage name `prod` is not in the URL).
+Base URL: `https://<API_DOMAIN_NAME>` (the base path mapping has no prefix; the stage name `dev` is not in the URL).
 Every method needs the header `Authorization: Bearer <Cognito ID token>`, except `GET /health` and `OPTIONS` (CORS preflight, answered by
 API Gateway). Without a valid token API Gateway answers `401` before any function runs; a token that passes the authorizer but has the wrong
 audience or is not an ID token gets `401 unauthorized` from the function. The ID token comes from Cognito `InitiateAuth` with
@@ -310,32 +312,32 @@ ignores the new payload; the API does not report a conflict.
 
 ## Configuration
 
-### `parameters/prod.json`
+### `parameters/dev.json`
 
 The only file with environment values; `scripts/deploy.sh` reads it with `jq`.
 
 | Section | Key | Default | Meaning |
 |---|---|---|---|
-| `network.Common` | `EnvType` | `prod` | Name segment and tag. Templates accept `dev` or `prod`; the scripts fix `prod` ([ADR 0011](adr/0011-single-environment-trunk-on-main.md)) |
+| `network.Common` | `EnvType` | `dev` | Name segment and tag. Templates accept `dev` or `prod`; the scripts fix `dev` ([ADR 0011](adr/0011-single-environment-trunk-on-main.md), [ADR 0019](adr/0019-dev-account-environment-and-subzone.md)); there is no prod file |
 | `network.Primary` / `network.Secondary` | `VpcCidr`, `SubnetCidrs` | `10.40.0.0/24` with `10.40.0.0/25,10.40.0.128/25`; `10.41.0.0/24` with `10.41.0.0/25,10.41.0.128/25` | Must not overlap each other or other projects of the organization |
-| `database.Common` | `EnvType` | `prod` | Name segment, tag |
+| `database.Common` | `EnvType` | `dev` | Name segment, tag |
 | | `DbInstanceClass` | `db.r6g.large` | Overridden by the variable `DB_INSTANCE_CLASS` |
 | | `EngineVersion` | `16.15` | Overridden by the variable `ENGINE_VERSION` |
 | | `DbName`, `DbMasterUsername` | `drdemo`, `dbadmin` | |
 | | `PreferredMaintenanceWindow` | `sun:06:00-sun:06:30` | |
-| | `DeletionProtection` | `true` | Drives the two clusters **and** the global cluster; the destroy procedure switches it off first. During the first deployment it was set to `false` to avoid a stuck `ROLLBACK_FAILED` stack |
+| | `DeletionProtection` | `false` | Drives the two clusters **and** the global cluster. `false` because the demo is destroyed after use; set `true` for a long-lived environment (the destroy procedure switches it off first) |
 | | `EnableDataApi` | `false` | Turned on only around the schema bootstrap |
-| | `LogRetentionDays` | `30` | |
+| | `LogRetentionDays` | `7` | |
 | | `AlertEmail`, `KeyAdminRoleArn` | empty | `AlertEmail` comes from the variable `ALERT_EMAIL`; the key admin defaults to the execution role |
 | `database.Primary` / `database.Secondary` | `Role` | `primary`, `secondary` | Role **at creation** |
-| `cognito.Common` | `EnvType`, `PrimaryRegion`, `ReplicaRegion` | `prod`, `us-east-2`, `us-west-2` | |
+| `cognito.Common` | `EnvType`, `PrimaryRegion`, `ReplicaRegion` | `dev`, `us-east-2`, `us-west-2` | |
 | | `EnableReplica` | `false` | The deploy script drives it (two passes); do not apply it by hand as `false` once the replica exists |
 | | `KeyAdminRoleArn` | empty | Optional KMS key administrator; empty delegates to the account root |
-| `cognito.Primary` | `UserPoolDeletionProtection` | `INACTIVE` | Set to `ACTIVE` by the last deploy pass; lifted again by the destroy |
+| `cognito.Primary` | `UserPoolDeletionProtection` | `INACTIVE` | Applied by the last deploy pass (a long-lived environment would use `ACTIVE`; the destroy lifts it first) |
 | `cognito.Secondary` | `ReplicaAttachmentStatus` | `INACTIVE` | `ACTIVE` only while the replica serves (the `failover` workflow sets it); `PrimaryKeyArn`, `PrimaryUserPoolId`, `BankClientId`, `DashboardClientId` are filled by the deploy script from the primary stack |
-| `api.Common` | `EnvType`, `DbName` | `prod`, `drdemo` | |
+| `api.Common` | `EnvType`, `DbName` | `dev`, `drdemo` | |
 | | `DbWriterUser`, `DbReaderUser` | `app_writer`, `app_reader` | Must match `scripts/sql/schema.sql` (checked by `init-schema.sh`) |
-| | `LogLevel`, `LogRetentionDays` | `INFO`, `30` | |
+| | `LogLevel`, `LogRetentionDays` | `INFO`, `7` | |
 | | `ThrottleRate`, `ThrottleBurst` | `20`, `40` | Stage throttling per region |
 | | `CognitoUserPoolArn`, `CognitoBankClientId`, `CognitoDashboardClientId` | empty | Filled by the deploy script from the regional SSM parameters |
 | | `PermissionsBoundaryArn` | empty | Optional |
@@ -359,27 +361,27 @@ value would be reverted by the next stack update. The consequences and the mitig
 
 | Script | Purpose |
 |---|---|
-| `scripts/deploy.sh [--dry-run] [--steps ...]` | Ordered deployment: `bootstrap`, `edge`, `cognito`, `network`, `db-primary`, `db-secondary`, `schema`, `api`, `dns`, `dashboard` |
+| `scripts/deploy.sh [--dry-run] [--steps ...]` | Ordered deployment: `edge`, `cognito`, `network`, `db-primary`, `db-secondary`, `schema`, `api`, `dns`, `dashboard` |
 | `.github/workflows-local/provision-users/provision_users.py` | Owner step after the first deploy: creates the confirmed demo users `bank-operator` and `dashboard-viewer` in the primary pool and waits until the replica shows them (settings in its own `.env`, template `.env.example`; tests in `tests/`) |
 | `scripts/init-schema.sh [--dry-run]` | Applies `scripts/sql/schema.sql` to the primary through the RDS Data API |
 | `scripts/publish-dashboard.sh`, `scripts/publish-bank.sh [--dry-run]` | Upload `src/dashboard/` or `src/bank/`, write `config.json` (`apiBaseUrl` from `API_DOMAIN_NAME`, and the Cognito region, pool ID, client ID and endpoint of both regions read from SSM), invalidate CloudFront |
 | `scripts/fetch-rds-ca.sh` | Downloads the RDS CA bundle into `src/backend/certs/` |
 | `scripts/destroy.sh [--dry-run] [--steps 1-8] [--keep-final-snapshots]` | Ordered removal with typed confirmations; deletes the final cluster snapshots unless told otherwise; ends with a leftover check (`scripts/lib/leftovers.sh`) |
-| `scripts/destroy-bootstrap.sh [--dry-run]` | Local, owner credentials: empties the global artifact bucket, deletes the global bootstrap stack, runs the leftover check expecting nothing |
+| `scripts/destroy-bootstrap.sh [--dry-run]` | Local, owner credentials: stops if the NS delegation of the subzone still exists, deletes the subzone records, the `zone` stack and the `bootstrap` stack, then runs the leftover check expecting nothing |
 | `scripts/dr/*.sh` | The drill ([dr-runbook.md](dr-runbook.md)) |
 
 Workflows (all in `.github/workflows/`, actions pinned by commit SHA): `ci.yml` (every push and pull request, no AWS access);
 `deploy.yml` and `destroy.yml` (manual, three groups each); `simulate-outage.yml` and `failover.yml` (manual, from `main` only); `demo-1-outage.yml`,
 `demo-2-failover.yml` and `demo-3-failback.yml` (manual, from `main` only, no inputs: the same steps with the region and direction
-fixed, for live demos). All the manual ones share the concurrency group `drdemo-prod-infrastructure`.
+fixed, for live demos). All the manual ones share the concurrency group `drdemo-dev-infrastructure`.
 
 Behaviour worth knowing:
 
 - Every script supports `--dry-run` (no AWS call, placeholders), prints timestamped actions and the account masked
   (last four digits), and masks secrets in everything it prints.
 - `deploy.sh` checks that the engine version and class support Global Database in both regions before creating anything.
-- A template larger than the 51,200 byte inline limit of CloudFormation is sent through the artifact bucket of its region; `bootstrap.yaml`
-  is currently under the limit (about 48,500 bytes).
+- A template larger than the 51,200 byte inline limit of CloudFormation is sent through the baseline artifact bucket of its region (prefix = stack name). In `us-east-1` there is no such bucket, so `bootstrap.yaml`, `zone.yaml` and `dns.yaml` are sent inline and must stay under the limit
+  (`scripts/tests/test-template-size.sh` fails otherwise; `bootstrap.yaml` is about 33,000 bytes).
 - `deploy.sh` reads the live global cluster first. If the primary-region cluster is no longer the writer (a drill or
   failover swapped the roles) it **skips** the database and schema steps with a warning ([ADR 0005](adr/0005-database-stacks-not-redeployed-during-drills.md)).
 - An existing `dns` stack keeps its current weights on a repeat deploy; only `30-switch-traffic.sh` (or the `failover` workflow) moves traffic.
@@ -396,8 +398,8 @@ Behaviour worth knowing:
 
 CI (`.github/workflows/ci.yml`, on every push and pull request, no AWS access): backend (`ruff check`, `ruff format
 --check`, `mypy --strict`, `lint-imports`, `pytest` with 85 percent coverage, plus the `.github/workflows-local` suites), both sites (`node --test`, `node --check`,
-`jq .` on JSON), templates (`cfn-lint`, `sam validate --lint`, `checkov`, a forbidden-network-resource grep), scripts
-(`shellcheck`, `bash -n`, `--dry-run` of every script, the tests under `scripts/tests/`), workflows (`actionlint`, `checkov`, and a grep
+`jq .` on JSON), templates (`cfn-lint`, `sam validate --lint`, a forbidden-network-resource grep), scripts
+(`shellcheck`, `bash -n`, `--dry-run` of every script, the tests under `scripts/tests/`), workflows (`actionlint` and a grep
 that fails if a workflow passes `--force`, `--unplanned` or `FORCE_UNFENCE`).
 
 ## Sites
@@ -425,7 +427,7 @@ pages without AWS.
 
 ## Drill runner (`scripts/e2e/`)
 
-A local Python package, `dr_drill`, that carries out the planned DR drill against the deployed prod environment and measures RTO and RPO.
+A local Python package, `dr_drill`, that carries out the planned DR drill against the deployed environment and measures RTO and RPO.
 Full usage, exit codes, stop rules and the output guard are in `scripts/e2e/README.md`; the results of the run are in
 [dr-test-report.md](dr-test-report.md).
 
@@ -482,19 +484,19 @@ datapoint of a cluster that just became a secondary, then fails closed if there 
 
 ## Alarms
 
-Every alarm sends to the regional SNS topic `sns-<region>-drdemo-alerts-prod` (on ALARM and OK). The topic has an e-mail
+Every alarm sends to the regional SNS topic `sns-<region>-drdemo-alerts-dev` (on ALARM and OK). The topic has an e-mail
 subscription only if `ALERT_EMAIL` is set; the subscriber must confirm it. Eight alarms exist per data region.
 
 | Alarm | Region | Condition | Meaning |
 |---|---|---|---|
-| `alrm-<region>-drdemo-replication-lag-prod` | both data regions (follows the cluster that is the secondary) | `AuroraGlobalDBReplicationLag` maximum above 5000 ms for 3 consecutive 1-minute periods; missing data is not breaching | Replication is behind: do not start a planned switchover; an unplanned failover now would lose more |
-| `alrm-<region>-drdemo-api-4xx-prod` | each API | `4XXError` sum above 25 in one 5-minute period | Spike of authorizer or client errors (`401`): check the access logs for rejected tokens |
-| `alrm-<region>-drdemo-api-5xx-prod` | each API | `5XXError` sum above 5 in 5 minutes | Server errors: look at function logs and the database state |
-| `alrm-<region>-drdemo-lambda-errors-prod` | each API | Errors summed over the six functions above 5 in 5 minutes | Function failures |
-| `alrm-<region>-drdemo-lambda-throttles-prod` | each API | Throttles summed over the six functions above 5 in 5 minutes | Expected during the simulated outage (concurrency 0); otherwise a quota or fence left in place |
-| `alrm-<region>-drdemo-db-cpu-prod` | both data regions (database stack) | `CPUUtilization` average of the cluster above 80 percent for 3 consecutive 5-minute periods; missing data is not breaching | High query load: check the connection count |
-| `alrm-<region>-drdemo-db-connections-prod` | both data regions (database stack) | `DatabaseConnections` maximum of the cluster above 100 for 2 consecutive 5-minute periods; missing data is not breaching | Many open connections (one per Lambda execution environment): look for a request storm |
-| `alrm-<region>-drdemo-cert-expiry-prod` | each API | ACM `DaysToExpiry` below 30 | Certificates renew by themselves while the DNS validation record exists |
+| `alrm-<region>-drdemo-replication-lag-dev` | both data regions (follows the cluster that is the secondary) | `AuroraGlobalDBReplicationLag` maximum above 5000 ms for 3 consecutive 1-minute periods; missing data is not breaching | Replication is behind: do not start a planned switchover; an unplanned failover now would lose more |
+| `alrm-<region>-drdemo-api-4xx-dev` | each API | `4XXError` sum above 25 in one 5-minute period | Spike of authorizer or client errors (`401`): check the access logs for rejected tokens |
+| `alrm-<region>-drdemo-api-5xx-dev` | each API | `5XXError` sum above 5 in 5 minutes | Server errors: look at function logs and the database state |
+| `alrm-<region>-drdemo-lambda-errors-dev` | each API | Errors summed over the six functions above 5 in 5 minutes | Function failures |
+| `alrm-<region>-drdemo-lambda-throttles-dev` | each API | Throttles summed over the six functions above 5 in 5 minutes | Expected during the simulated outage (concurrency 0); otherwise a quota or fence left in place |
+| `alrm-<region>-drdemo-db-cpu-dev` | both data regions (database stack) | `CPUUtilization` average of the cluster above 80 percent for 3 consecutive 5-minute periods; missing data is not breaching | High query load: check the connection count |
+| `alrm-<region>-drdemo-db-connections-dev` | both data regions (database stack) | `DatabaseConnections` maximum of the cluster above 100 for 2 consecutive 5-minute periods; missing data is not breaching | Many open connections (one per Lambda execution environment): look for a request storm |
+| `alrm-<region>-drdemo-cert-expiry-dev` | each API | ACM `DaysToExpiry` below 30 | Certificates renew by themselves while the DNS validation record exists |
 
 During the drill the fence triggers the throttles and the 5xx alarms of the fenced region; that is the expected signal and
 clears after the undo.
@@ -502,5 +504,5 @@ clears after the undo.
 ## Logs
 
 Lambda: `/aws/lambda/<function name>`; API access log group per API; API Gateway execution log group
-`API-Gateway-Execution-Logs_<api id>/prod` (error level); RDS `/aws/rds/cluster/rdsc-<region>-drdemo-prod/postgresql`. All have 30-day
+`API-Gateway-Execution-Logs_<api id>/dev` (error level); RDS `/aws/rds/cluster/rdsc-<region>-drdemo-dev/postgresql`. All have 7-day
 retention and are encrypted with the regional key. CloudTrail is assumed to exist at account level (not part of this project).

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Publishing of a static site to its edge bucket (requirements 3.6, 4.5, 4.7). Source it, do not execute it.
+# Publishing of a static site to its edge bucket. Source it, do not execute it.
 #
 # One function serves both sites (the monitoring dashboard and the banking app):
 #   publish_site <source dir> <bucket output name> <distribution output name>

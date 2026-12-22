@@ -113,7 +113,7 @@ Both sites may call the API from the browser; the API accepts browser calls from
 
 ### One address, manual traffic switch
 
-Clients always call the same domain (for example `api.example.com`). Two Route 53 weighted alias records (stack `dns` in `us-east-1`) point to the regional API of
+Clients always call the same domain (here `api.drdemo.nube-segura.com`). Two Route 53 weighted alias records (stack `dns` in `us-east-1`) point to the regional API of
 each region. With weights 255 / 0 every request is answered by `us-east-2`; with 0 / 255 by `us-west-2`. The presenter changes the
 weights with one script or one workflow run; no client change and no redeployment of either region is needed. New requests follow within
 the record time to live (60 seconds) plus the caching of resolvers and connections. Why this is manual and not automatic failover:

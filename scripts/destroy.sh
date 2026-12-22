@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# destroy.sh - remove everything the demo created, in a safe order (requirements 8.5 and 8.6).
+# destroy.sh - remove everything the demo created, in a safe order.
 #
-# Order (security design C26-C29, spec 002 requirement 1.9):
+# Order (see ADR 0017 for the Cognito part):
 #   0. typed confirmation "destroy-aws-multi-region-aurora-failover-active-passive";
 #   1. FIRST, confirmed separately ("disable-deletion-protection"): deletion protection off on both clusters and on the
 #      global cluster (CLI; the stacks keep DeletionProtection=true on purpose so that nothing else can delete them);
@@ -22,12 +22,13 @@
 #      those stacks created (identifier starts with the database stack name, both regions) are DELETED, unless
 #      --keep-final-snapshots is given;
 #   6. edge: the dashboard and banking buckets are both emptied INCLUDING every version and delete marker, then the stack is deleted;
-#   7. artifact buckets emptied (all versions) and the bootstrap stacks of the two data regions deleted (both at once);
+#   7. the SAM artifacts of this project are deleted from the account baseline buckets of the two data regions (both at
+#      once): only the objects under the prefix <api stack name>/, never the buckets;
 #   8. leftover check (lib/leftovers.sh): everything tagged repo-name=<project> in the three regions must be gone, except KMS
-#      keys pending deletion and the resources of the global bootstrap stack; anything else makes the script exit non-zero.
-# The bootstrap stack of the global region (deploy and execution roles, artifact bucket) is NOT deleted: the workflow
-# runs under that role. Its artifact bucket is emptied; delete that stack with scripts/destroy-bootstrap.sh run locally with
-# the owner's credentials (AWS_PROFILE).
+#      keys pending deletion and the resources of the global zone and bootstrap stacks; anything else makes the script exit non-zero.
+# The zone stack (public subzone) and the bootstrap stack (execution role) of the global region are NOT deleted: the owner
+# removes the NS record from the parent zone first and then runs scripts/destroy-bootstrap.sh locally with the owner's
+# credentials (AWS_PROFILE).
 #
 # Safe to repeat from any partial state: missing stacks are skipped, a DELETE_FAILED stack is deleted again, retained keys
 # and final snapshots are found again. A stack that fails to delete is reported and the script stops (it never forces).
@@ -122,9 +123,9 @@ else
   log "  5. delete the database stacks (former secondary first): final snapshots are taken, then DELETED once the stacks are gone"
 fi
 log "  6. empty the dashboard and banking buckets (all versions) and delete stack $(stack_name "${AWS_REGION_PRIMARY}" edge)"
-log "  7. empty the artifact buckets (all versions) and delete the bootstrap stacks of ${AWS_REGION_PRIMARY} and ${AWS_REGION_SECONDARY}"
-log "  8. leftover check: everything tagged repo-name=$(leftover_project) must be gone (KMS keys pending deletion and the global bootstrap stack are expected); list log groups, secret, ACM records"
-log "  the bootstrap stack of ${AWS_REGION_GLOBAL} is NOT deleted here: remove it with scripts/destroy-bootstrap.sh and the owner's credentials"
+log "  7. delete the SAM artifacts of this project (prefix $(stack_name "${AWS_REGION_PRIMARY}" api)/ and $(stack_name "${AWS_REGION_SECONDARY}" api)/) from the baseline buckets; the buckets stay"
+log "  8. leftover check: everything tagged repo-name=$(leftover_project) must be gone (KMS keys pending deletion and the global zone and bootstrap stacks are expected); list log groups, secret, ACM records"
+log "  the zone and bootstrap stacks of ${AWS_REGION_GLOBAL} are NOT deleted here: remove the NS record from the parent zone, then run scripts/destroy-bootstrap.sh with the owner's credentials"
 
 if ((keep_snapshots == 1)); then
   snapshot_note="The final Aurora cluster snapshots are KEPT (--keep-final-snapshots)."
@@ -199,10 +200,10 @@ delete_edge() {
   done
   delete_stack "${AWS_REGION_PRIMARY}" "$(stack_name "${AWS_REGION_PRIMARY}" edge)"
 }
-# delete_bootstrap_region REGION ; artifact bucket emptied (all versions), then the bootstrap stack of a data region
-delete_bootstrap_region() {
-  empty_bucket "$1" "$(bucket_name "$1" artifacts)"
-  delete_stack "$1" "$(stack_name "$1" bootstrap)"
+# delete_artifacts_region REGION ; the SAM objects of this project in the baseline bucket of the region: only the keys
+# under the prefix "<api stack name>/" (the prefix deploy.sh gives to sam deploy), never the bucket itself
+delete_artifacts_region() {
+  empty_bucket "$1" "$(baseline_bucket "$1")" "$(stack_name "$1" api)/"
 }
 edge_deleted=0
 verify_rc=0
@@ -279,7 +280,7 @@ cognito_assert_pool_unprotected() {
   fi
 }
 
-# cognito_teardown ; requirement 1.9, see the header (step 3). Rerun-safe from any partial state.
+# cognito_teardown ; see the header (step 3). Rerun-safe from any partial state.
 cognito_teardown() {
   local stack_primary stack_secondary arn
   local -a replica_keys=() primary_keys=()
@@ -362,7 +363,7 @@ if want_step 3; then
   run_parallel "${AWS_REGION_PRIMARY}" delete_api_region "${AWS_REGION_PRIMARY}" \
     "${AWS_REGION_SECONDARY}" delete_api_region "${AWS_REGION_SECONDARY}"
 
-  # Cognito teardown (requirement 1.9): see cognito_teardown above and the header.
+  # Cognito teardown: see cognito_teardown above and the header.
   cognito_teardown
 fi
 
@@ -467,11 +468,10 @@ if want_step 6; then
 fi
 
 if want_step 7; then
-  log "step 7/8: artifact buckets and bootstrap stacks (both data regions at once)"
+  log "step 7/8: SAM artifacts of this project in the baseline buckets (both data regions at once, objects under the stack-name prefix only)"
   ensure_account
-  empty_bucket "${AWS_REGION_GLOBAL}" "$(bucket_name "${AWS_REGION_GLOBAL}" artifacts)"
-  run_parallel "${AWS_REGION_PRIMARY}" delete_bootstrap_region "${AWS_REGION_PRIMARY}" \
-    "${AWS_REGION_SECONDARY}" delete_bootstrap_region "${AWS_REGION_SECONDARY}"
+  run_parallel "${AWS_REGION_PRIMARY}" delete_artifacts_region "${AWS_REGION_PRIMARY}" \
+    "${AWS_REGION_SECONDARY}" delete_artifacts_region "${AWS_REGION_SECONDARY}"
 
 # ---------------------------------------------------------------------------------------------
 fi
@@ -515,11 +515,11 @@ if want_step 8; then
       [[ -n "${line}" ]] && log "   ${line}"
     done || warn "could not list secrets"
     if [[ -n "${HOSTED_ZONE_ID:-}" ]]; then
-      log "-- hosted zone: ACM DNS validation records are not removed by CloudFormation"
+      log "-- hosted zone: ACM DNS validation records are not removed by CloudFormation (scripts/destroy-bootstrap.sh deletes every record of the subzone)"
       aws route53 list-resource-record-sets --hosted-zone-id "${HOSTED_ZONE_ID}" \
         --query "ResourceRecordSets[?Type=='CNAME' && contains(ResourceRecords[0].Value, 'acm-validations.aws')].Name" --output text 2>/dev/null |
         tr '\t' '\n' | while IFS= read -r name; do
-        [[ -n "${name}" ]] && log "   ${name}  (delete the record with the owner's credentials once the certificates are gone)"
+        [[ -n "${name}" ]] && log "   ${name}"
       done || warn "could not list the hosted zone records"
     fi
     LEFTOVER_EXPECT_BOOTSTRAP=1 KEEP_FINAL_SNAPSHOTS="${keep_snapshots}" verify_leftovers || verify_rc=$?
@@ -527,10 +527,11 @@ if want_step 8; then
 fi
 
 log "manual items that remain:"
-log "  - stack $(stack_name "${AWS_REGION_GLOBAL}" bootstrap) in ${AWS_REGION_GLOBAL} (deploy and execution roles, artifact bucket): run scripts/destroy-bootstrap.sh locally with the owner's credentials (AWS_PROFILE); its artifact bucket is already empty"
+log "  - the NS record of the subzone in the parent zone: the owner removes it BEFORE the next item"
+log "  - stacks $(stack_name "${AWS_REGION_GLOBAL}" zone) and $(stack_name "${AWS_REGION_GLOBAL}" bootstrap) in ${AWS_REGION_GLOBAL} (public subzone, execution role): run scripts/destroy-bootstrap.sh locally with the owner's credentials (AWS_PROFILE)"
 log "  - KMS keys in PendingDeletion / PendingReplicaDeletion (the two Cognito keys and the database keys): they disappear by themselves when the window ends (7 to 30 days); nothing to do"
 log "  - API Gateway account setting of ${AWS_REGION_PRIMARY} and ${AWS_REGION_SECONDARY}: kept on purpose (it belongs to the account baseline, repository nubesegura-accounts-baseline, and other APIs of the account use it)"
-log "  - the GitHub variables and secrets of the prod environment, if the demo is over"
+log "  - the GitHub variables and secrets of the dev environment, if the demo is over"
 if ((verify_rc != 0)); then
   die "the leftover check found resources that should be gone (see the LEFTOVERS lines above): delete them, or rerun the matching step, and run the check again with --steps 8"
 fi

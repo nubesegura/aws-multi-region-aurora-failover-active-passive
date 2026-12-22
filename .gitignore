@@ -32,9 +32,9 @@ packaged-*.yaml
 *.log
 *.har
 
-# Local workflow environment and runtime state (prod.env, locks, and run summaries are never versioned)
+# Local workflow environment and runtime state (dev.env, locks, and run summaries are never versioned)
 /workflows-local/
-**/prod.env
+**/dev.env
 .github/workflows-local/.locks/
 .github/workflows-local/.runs/
 

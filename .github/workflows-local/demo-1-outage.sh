@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # demo-1-outage.sh - Local equivalent of .github/workflows/demo-1-outage.yml. Demo step 1 of 3, no parameters.
 #
-# Fences the PRIMARY region (AWS_REGION_PRIMARY of prod.env): reserved concurrency 0 on its six API functions. It runs
+# Fences the PRIMARY region (AWS_REGION_PRIMARY of dev.env): reserved concurrency 0 on its six API functions. It runs
 #   simulate-outage.sh --action fence --region <primary> --confirm <primary>
 # after one y/N question (skipped with --yes). Diagram: docs/dr-outage-flow.png. Next step: demo-2-failover.sh.
 #

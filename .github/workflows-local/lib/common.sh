@@ -62,13 +62,13 @@ winpath() {
 # Reads KEY=VALUE lines safely without eval. Existing non-empty environment variables win unless
 # OVERRIDE_ENV=1 is set.
 load_env() {
-  local env_file="${1:-${WORKFLOWS_LOCAL_DIR}/prod.env}"
+  local env_file="${1:-${WORKFLOWS_LOCAL_DIR}/dev.env}"
   if [[ ! -f "${env_file}" ]]; then
     if [[ -f "${WORKFLOWS_LOCAL_DIR}/config.example.env" ]] && is_dry_run; then
       log "[dry-run] ${env_file#"${REPO_ROOT}"/} not found; falling back to config.example.env"
       env_file="${WORKFLOWS_LOCAL_DIR}/config.example.env"
     else
-      fail "Environment file not found: ${env_file#"${REPO_ROOT}"/}. Copy .github/workflows-local/config.example.env to .github/workflows-local/prod.env and fill in the values."
+      fail "Environment file not found: ${env_file#"${REPO_ROOT}"/}. Copy .github/workflows-local/config.example.env to .github/workflows-local/dev.env and fill in the values."
     fi
   fi
 
@@ -93,7 +93,7 @@ load_env() {
     fi
   done <"${env_file}"
 
-  export AWS_PROFILE="${AWS_PROFILE:-tf-local-admin-prod}"
+  export AWS_PROFILE="${AWS_PROFILE:-idc-dev-cloudops}"
   export SAM_CLI_TELEMETRY="0"
 }
 
@@ -107,7 +107,7 @@ require_local_env() {
     fi
   done
   if ((${#missing[@]} > 0)); then
-    fail "Missing required configuration variable(s) in prod.env or environment: ${missing[*]}"
+    fail "Missing required configuration variable(s) in dev.env or environment: ${missing[*]}"
   fi
 }
 
@@ -131,7 +131,7 @@ verify_branch() {
 # Concurrency lock (.locks/<name>.lock directory)
 # ---------------------------------------------------------------------------------------------
 acquire_lock() {
-  local name="${1:-drdemo-prod-infrastructure}"
+  local name="${1:-drdemo-dev-infrastructure}"
   mkdir -p "${LOCKS_DIR}"
   local lock_path="${LOCKS_DIR}/${name}.lock"
   if ! mkdir "${lock_path}" 2>/dev/null; then

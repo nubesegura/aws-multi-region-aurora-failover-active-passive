@@ -2,6 +2,9 @@
 
 - Status: accepted (amendment 4 of the banking-ledger spec)
 - Date: 2026-10-14
+- Superseded in part by [ADR 0019](0019-dev-account-environment-and-subzone.md): the dedicated deploy role and the project artifact
+  buckets described below no longer exist; the workflows use the account baseline deploy role and the baseline artifact buckets, and the
+  environment is `dev`. The rest of this record still applies.
 
 ## Context
 

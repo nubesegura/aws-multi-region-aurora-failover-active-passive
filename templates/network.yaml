@@ -1,15 +1,15 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Description: >-
   DR demo network stack. Private VPC with two private subnets (one per Availability Zone) and their route tables.
-  No internet gateway, NAT, endpoints or peering (design C32). Deployed once per data region, before the database stack.
+  No internet gateway, NAT, endpoints or peering. Deployed once per data region, before the database stack.
 # Naming: names are <acronym>-<region without dashes>-drdemo-<descriptor>-<EnvType>. The region code is derived from
 # AWS::Region with Join/Split, so no region, account or environment literal appears in this template.
-# The CIDRs come from parameters/prod.json and follow the IP plan of the organization (no overlap with other projects).
+# The CIDRs come from parameters/dev.json and follow the IP plan of the organization (no overlap with other projects).
 
 Parameters:
   EnvType:
     Type: String
-    Default: prod
+    Default: dev
     AllowedValues: [dev, prod]
     Description: Environment tier, used in names and in the env-type tag. Project rule is dev and prod only.
   VpcCidr:

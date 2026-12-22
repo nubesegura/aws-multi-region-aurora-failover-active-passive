@@ -16,7 +16,7 @@ simulate the loss of a region and to fence the old primary after an unplanned fa
 `templates/api.yaml` sets no `ReservedConcurrentExecutions`; the checkov findings for it are skipped with a comment. The drill
 scripts own the setting. Instead, the connection load is bounded by other controls that the template does set:
 
-- Stage throttling of 20 requests per second with burst 40 (`ThrottleRate`, `ThrottleBurst`). Since spec 002 there is no usage plan and no
+- Stage throttling of 20 requests per second with burst 40 (`ThrottleRate`, `ThrottleBurst`). Since ADR 0017 there is no usage plan and no
   daily quota; the caller must also hold a valid Cognito ID token ([ADR 0017](0017-cognito-multi-region-replication.md)).
 - A function timeout of 20 seconds (one attempt, one retry and the answer must fit, [ADR 0013](0013-connection-discard-and-single-retry.md)), so at most about `ThrottleRate x 20` executions run at once, and one database
   connection per execution environment ([ADR 0013](0013-connection-discard-and-single-retry.md)).

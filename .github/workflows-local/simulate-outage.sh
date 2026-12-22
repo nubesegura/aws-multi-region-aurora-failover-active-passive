@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# simulate-outage.sh - Local workflow runner equivalent of .github/workflows/simulate-outage.yml (spec 002, task 3.3).
+# simulate-outage.sh - Local workflow runner equivalent of .github/workflows/simulate-outage.yml.
 #
-# Sources lib/common.sh, loads .github/workflows-local/prod.env, validates the target data region
+# Sources lib/common.sh, loads .github/workflows-local/dev.env, validates the target data region
 # (AWS_REGION_PRIMARY or AWS_REGION_SECONDARY), requires typed confirmation of the region name when action=fence,
 # and executes scripts/dr/10-simulate-outage.sh using local AWS_PROFILE credentials without GitHub Actions minutes.
 #

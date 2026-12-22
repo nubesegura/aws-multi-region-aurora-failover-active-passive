@@ -1,22 +1,22 @@
 # Demo step 1 of 3: simulate the outage of the PRIMARY region. Manual only, NO inputs: the region is fixed to
-# AWS_REGION_PRIMARY of the prod environment, so a presenter only clicks "Run workflow".
+# AWS_REGION_PRIMARY of the dev environment, so a presenter only clicks "Run workflow".
 # Diagram: docs/dr-outage-flow.png. Next step: demo-2-failover. Return to the resting state: demo-3-failback.
 #
 # It runs scripts/dr/10-simulate-outage.sh --region <primary>: reserved concurrency 0 on the six API functions of the
 # primary region (every request there is throttled). The database, DNS and Cognito are NOT touched. Nothing is created
 # or deleted. It is the same action as simulate-outage (action fence, region <primary>, confirm <primary>).
 #
-# Confirmation: the typed confirmation of simulate-outage (requirement 8.4) is replaced here by the "Run workflow" click
-# and the protection of the prod environment (owner decision 2026-11-13, for live demos). simulate-outage keeps it.
+# Confirmation: the typed confirmation of simulate-outage is replaced here by the "Run workflow" click
+# and the protection of the dev environment (owner decision 2026-11-13, for live demos). simulate-outage keeps it.
 #
 # UNDO: demo-3-failback lifts the fence as its first step. To lift only the fence: simulate-outage, action unfence,
 # region <primary>.
 #
-# REQUIRED CONFIGURATION in the GitHub Environment "prod" (same names as deploy.yml):
+# REQUIRED CONFIGURATION in the GitHub Environment "dev" (same names as deploy.yml):
 #   Variables: AWS_REGION_PRIMARY AWS_REGION_SECONDARY AWS_REGION_GLOBAL API_DOMAIN_NAME HOSTED_ZONE_ID
 #   Secrets:   AWS_ROLE_ARN
 #
-# WARNING: the concurrency group drdemo-prod-infrastructure is shared with deploy, destroy, simulate-outage, failover and
+# WARNING: the concurrency group drdemo-dev-infrastructure is shared with deploy, destroy, simulate-outage, failover and
 # the other demo workflows. GitHub keeps only one pending run per group: after dispatching, confirm that the run started.
 name: demo 1 - outage of the primary region
 
@@ -26,14 +26,14 @@ on:
 permissions: {}
 
 concurrency:
-  group: drdemo-prod-infrastructure
+  group: drdemo-dev-infrastructure
   cancel-in-progress: false
 
 jobs:
   outage:
-    name: fence the primary region (prod)
+    name: fence the primary region (dev)
     runs-on: ubuntu-latest
-    environment: prod
+    environment: dev
     timeout-minutes: 30
     permissions:
       contents: read
@@ -59,8 +59,13 @@ jobs:
             if [[ -z "${!name:-}" ]]; then missing+=("variable ${name}"); fi
           done
           if [[ -z "${AWS_ROLE_ARN:-}" ]]; then missing+=("secret AWS_ROLE_ARN"); fi
+          if [[ "${AWS_ROLE_ARN:-}" == "REPLACE_ME" ]]; then
+            echo "::error title=Secret AWS_ROLE_ARN not set::the secret still holds the sentinel REPLACE_ME"
+            echo "Replace it under Settings > Environments > dev > Secrets with the ARN of the account baseline deploy role."
+            exit 1
+          fi
           if ((${#missing[@]} > 0)); then
-            echo "::error title=Missing configuration in the prod environment::${missing[*]}"
+            echo "::error title=Missing configuration in the dev environment::${missing[*]}"
             printf '  - %s\n' "${missing[@]}"
             exit 1
           fi

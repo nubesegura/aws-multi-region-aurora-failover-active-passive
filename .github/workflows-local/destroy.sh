@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# destroy.sh - Local workflow runner equivalent of .github/workflows/destroy.yml (spec 002, task 3.2).
+# destroy.sh - Local workflow runner equivalent of .github/workflows/destroy.yml.
 #
-# Loads .github/workflows-local/prod.env, verifies the active local AWS profile identity, prompts for typed
+# Loads .github/workflows-local/dev.env, verifies the active local AWS profile identity, prompts for typed
 # confirmation (destroy-aws-multi-region-aurora-failover-active-passive and disable-deletion-protection), acquires a local lock (.locks/destroy.lock),
 # and executes scripts/destroy.sh in safe phased groups using the local AWS_PROFILE.
 #
-# Teardown order enforced by scripts/destroy.sh (requirement 1.9):
+# Teardown order enforced by scripts/destroy.sh:
 #   1. Disable deletion protection on Aurora clusters and global cluster.
 #   2. Delete Route 53 DNS stack.
 #   3. Delete regional API stacks before Cognito stacks, then lift Cognito User Pool deletion protection (stack update),
@@ -13,8 +13,8 @@
 #      and schedule the retained KMS keys for deletion with a 7-day waiting period.
 #   4-6. Detach global cluster members; delete database, network, and edge stacks; delete the final cluster snapshots
 #      (unless --keep-final-snapshots).
-#   7-8. Empty artifact buckets, delete regional bootstrap stacks, and run the leftover check (non-zero exit on leftovers).
-# The global bootstrap stack is deleted afterwards with scripts/destroy-bootstrap.sh (owner credentials).
+#   7-8. Delete the SAM artifacts of the project from the baseline buckets (stack-name prefix only), and run the leftover check (non-zero exit on leftovers).
+# The global zone and bootstrap stacks are deleted afterwards with scripts/destroy-bootstrap.sh (owner credentials), after the owner removes the NS record from the parent zone.
 #
 # Usage:
 #   bash .github/workflows-local/destroy.sh [--steps <range>] [--confirm destroy-aws-multi-region-aurora-failover-active-passive] \
@@ -93,7 +93,7 @@ else
       bash "${REPO_ROOT}/scripts/destroy.sh" "${common_flags[@]}" --eni-wait-seconds "${eni_wait}" --steps 4-6 || rc=$?
   fi
   if ((rc == 0)); then
-    timed_step "Group 3 (steps 7-8: artifact buckets, bootstrap stacks, leftovers)" \
+    timed_step "Group 3 (steps 7-8: SAM artifacts, leftovers)" \
       bash "${REPO_ROOT}/scripts/destroy.sh" "${common_flags[@]}" --steps 7-8 || rc=$?
   fi
 fi

@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# init-schema.sh - apply scripts/sql/schema.sql to the PRIMARY cluster through the RDS Data API (requirement 4.5).
+# init-schema.sh - apply scripts/sql/schema.sql to the PRIMARY cluster through the RDS Data API.
 #
 # One-time bootstrap, idempotent (safe to repeat). The master credentials come from the RDS-managed secret
 # (MasterSecretArn output of the primary database stack); the script never reads or prints the secret value: the
 # Data API reads it on its side. It needs the Data API to be enabled on the primary cluster, which
-# scripts/deploy.sh does only around this step (EnableDataApi=true, then back to false; threat model T-MASTER, D23).
+# scripts/deploy.sh does only around this step (EnableDataApi=true, then back to false).
 # Creates: the ledger table transactions (with seq, type, balance_after) and its index on processed_at, the one-row
 # table account (opened at balance 0, never reset by a repeat), users app_writer (INSERT on the ledger, SELECT and
 # UPDATE on account) and app_reader (SELECT only), both with GRANT rds_iam.
@@ -45,7 +45,7 @@ db_name="${common[DbName]}"
 declare -A api=()
 load_params api '.api.Common'
 [[ "${api[DbWriterUser]}" == "app_writer" && "${api[DbReaderUser]}" == "app_reader" ]] ||
-  die "parameters/prod.json api.Common DbWriterUser/DbReaderUser differ from the user names in scripts/sql/schema.sql; change both together"
+  die "parameters/dev.json api.Common DbWriterUser/DbReaderUser differ from the user names in scripts/sql/schema.sql; change both together"
 
 # Split the file into statements: a line "-- split" ends a statement; comment-only lines are dropped.
 trim_leading() { printf '%s' "${1#"${1%%[![:space:]]*}"}"; }

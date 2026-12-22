@@ -1,6 +1,6 @@
 # ADR 0017: Cognito User Pool with Multi-Region Replication replaces the API key
 
-- Status: accepted (spec 002, deployed and working in `prod` on 2026-11-10); supersedes [ADR 0004](0004-api-key-only-accepted-risk.md)
+- Status: accepted (deployed and working on 2026-11-10); supersedes [ADR 0004](0004-api-key-only-accepted-risk.md)
 - Date: 2026-11-10
 
 ## Context

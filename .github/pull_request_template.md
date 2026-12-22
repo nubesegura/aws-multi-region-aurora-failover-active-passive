@@ -4,7 +4,7 @@
 
 ## How it was checked
 
-- [ ] The same commands as CI ran locally from the repository root (ruff, ruff format --check, mypy --strict, lint-imports, pytest with coverage >= 85 %, node --test, cfn-lint, sam validate --lint, checkov, shellcheck)
+- [ ] The same commands as CI ran locally from the repository root (ruff, ruff format --check, mypy --strict, lint-imports, pytest with coverage >= 85 %, node --test, cfn-lint, sam validate --lint, shellcheck)
 - [ ] Scripts changed: `--dry-run` output reviewed
 - [ ] Infrastructure changed: nothing was deployed from this branch; the cost impact is noted below
 

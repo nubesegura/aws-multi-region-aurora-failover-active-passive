@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# publish-bank.sh - publish the static banking app to its own edge bucket and invalidate CloudFront (requirements 3.2, 3.6, 4.5, 6.2).
+# publish-bank.sh - publish the static banking app to its own edge bucket and invalidate CloudFront.
 #
 # Uploads the files of src/bank/ (tests excluded) plus error.html (CloudFront error pages point to /error.html; a
 # minimal one is generated when the source file is missing), and writes config.json from API_DOMAIN_NAME and the

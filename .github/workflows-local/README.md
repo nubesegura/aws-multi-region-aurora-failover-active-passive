@@ -6,15 +6,15 @@ Local Bash and Python orchestration suite that mirrors the GitHub Actions workfl
 
 - **OS / Shell:** Git Bash on Windows (MSYS2 / Bash 4+) or Linux/macOS Bash 4+.
 - **CLI Tools:** `aws` (AWS CLI v2), `sam` (AWS SAM CLI), `jq`, `curl`, `git`, `python` (Python 3.12+ with `boto3`).
-- **AWS Credentials:** A configured local AWS CLI profile (default `tf-local-admin-prod`) with permissions to deploy/manage the stacks and administer the Cognito User Pool.
+- **AWS Credentials:** A configured local AWS CLI profile (default `idc-dev-cloudops`) with permissions to deploy/manage the stacks and administer the Cognito User Pool.
 
 ## Directory Layout
 
 - `lib/common.sh` — Shared logging, carriage-return stripping (`capture`), path helpers (`winpath`), safe `KEY=VALUE` env loader (`load_env`), concurrency locks (`.locks/`), markdown run summaries (`.runs/`), interactive confirmations (`confirm_typed`), and AWS STS preflight checks.
 - `config.example.env` — Versioned configuration template with safe placeholders.
-- `prod.env` — Local, git-ignored environment configuration file loaded automatically by all local workflow scripts.
-- `deploy.sh` — Local equivalent of `.github/workflows/deploy.yml`. Orchestrates `scripts/deploy.sh` across all stacks (`bootstrap,edge,cognito,network,db-primary,db-secondary,schema,api,dns,dashboard`).
-- `destroy.sh` — Local equivalent of `.github/workflows/destroy.yml`. Orchestrates `scripts/destroy.sh` in safe teardown order (`dns`, `api`, `cognito` with deletion protection lifted by a stack update and replica removed before primary, retained KMS keys scheduled, global cluster detach, `database`/`network`/`edge`, final snapshots deleted unless `--keep-final-snapshots`, `bootstrap`, and a leftover check that fails on anything still tagged for the project). The global bootstrap stack is deleted afterwards with `scripts/destroy-bootstrap.sh`.
+- `dev.env` — Local, git-ignored environment configuration file loaded automatically by all local workflow scripts.
+- `deploy.sh` — Local equivalent of `.github/workflows/deploy.yml`. Orchestrates `scripts/deploy.sh` across all stacks (`edge,cognito,network,db-primary,db-secondary,schema,api,dns,dashboard`).
+- `destroy.sh` — Local equivalent of `.github/workflows/destroy.yml`. Orchestrates `scripts/destroy.sh` in safe teardown order (`dns`, `api`, `cognito` with deletion protection lifted by a stack update and replica removed before primary, retained KMS keys scheduled, global cluster detach, `database`/`network`/`edge`, final snapshots deleted unless `--keep-final-snapshots`, the SAM artifacts of the project, and a leftover check that fails on anything still tagged for the project). The global zone and bootstrap stacks are deleted afterwards with `scripts/destroy-bootstrap.sh`.
 - `simulate-outage.sh` — Local equivalent of `.github/workflows/simulate-outage.yml`. Runs `status`, `fence`, or `unfence` against a data region (`AWS_REGION_PRIMARY` or `AWS_REGION_SECONDARY`).
 - `failover.sh` — Local equivalent of `.github/workflows/failover.yml`. Runs planned switchover `to-secondary` (activating the Cognito replica in `us-west-2`, promoting Aurora, switching Route 53 weights, validating and checking ledger consistency) and failback `to-primary` (unfence primary, promoting Aurora back, deactivating the Cognito replica in `us-west-2`, switching Route 53 weights, validating and checking consistency).
 - `demo-1-outage.sh`, `demo-2-failover.sh`, `demo-3-failback.sh` — Parameter-free wrappers for live demos (local equivalents of the `demo-*.yml` workflows).
@@ -24,13 +24,13 @@ Local Bash and Python orchestration suite that mirrors the GitHub Actions workfl
 
 ## Setup
 
-1. Copy the example configuration to `prod.env` (if not already present) and fill in your domain, hosted zone ID, and optional alert email:
+1. Copy the example configuration to `dev.env` (if not already present) and fill in your domain, hosted zone ID, and optional alert email:
    ```bash
-   cp .github/workflows-local/config.example.env .github/workflows-local/prod.env
+   cp .github/workflows-local/config.example.env .github/workflows-local/dev.env
    ```
 2. Verify your AWS CLI profile is active:
    ```bash
-   aws sts get-caller-identity --profile tf-local-admin-prod
+   aws sts get-caller-identity --profile idc-dev-cloudops
    ```
 
 ## Usage Examples
@@ -84,7 +84,7 @@ bash .github/workflows-local/failover.sh --direction to-primary --confirm failov
 
 ### 4b. Live demo: three steps with no parameters
 
-Local equivalents of `demo-1-outage.yml`, `demo-2-failover.yml` and `demo-3-failback.yml`. Regions come from `prod.env`; each script
+Local equivalents of `demo-1-outage.yml`, `demo-2-failover.yml` and `demo-3-failback.yml`. Regions come from `dev.env`; each script
 asks one y/N question (`--yes` skips it) and then calls `simulate-outage.sh` or `failover.sh` with fixed arguments.
 
 ```bash
@@ -101,7 +101,7 @@ Teardown follows strict dependency order:
 3. Delete regional API Gateway stacks (`api` in `us-east-2` and `us-west-2`) before Cognito.
 4. Disable `DeletionProtection` on the primary Cognito User Pool, deactivate and delete the `us-west-2` Cognito replica stack, then delete the `us-east-2` primary Cognito stack (KMS keys schedule deletion automatically).
 5. Detach global cluster members and delete `database`, `network`, and `edge` stacks.
-6. Empty artifact buckets, delete regional `bootstrap` stacks, and report any remaining resources.
+6. Delete the SAM artifacts of the project from the baseline buckets, and report any remaining resources.
 
 ```bash
 # Dry-run teardown preview:

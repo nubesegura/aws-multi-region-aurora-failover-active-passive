@@ -1,18 +1,18 @@
 # DR drill runner
 
-Local Python runner that carries out the disaster-recovery drill of the demo against the deployed prod environment and
+Local Python runner that carries out the disaster-recovery drill of the demo against the deployed demo environment (`ENV_TYPE=dev`, the dev account) and
 measures RTO and RPO. It signs in as a Cognito user, writes through the public API while it dispatches the failover
 workflows with `gh`, and reads the replication lag from CloudWatch. Run all commands from this folder
 (`scripts/e2e`).
 
 ## Prerequisites
 
-- The demo is deployed in prod (run the `deploy` workflow first).
+- The demo is deployed in the dev account (run the `deploy` workflow first).
 - Python 3.12 or newer and `pip install -r requirements-dev.txt`. CI uses Python 3.12; the local checks of the
   runner were also run on Python 3.14.
 - `gh` logged in with access to the repository (`GITHUB_REPOSITORY`); for the `nubesegura` organization use
   `GH_TOKEN="$GITHUB_TOKEN_NUBESEGURA"` and never print it.
-- The AWS CLI profile named in `AWS_PROFILE`, with read access to the prod account.
+- The AWS CLI profile named in `AWS_PROFILE`, with read access to the dev account (for example the `idc-dev-cloudops` SSO profile).
 - The Cognito user `e2e-runner`, created with `provision_users.py --only e2e-runner`
   (see `.github/workflows-local/README.md`).
 - Behind TLS inspection, set `AWS_CA_BUNDLE` to the PEM file of the extra certificates.
@@ -25,7 +25,7 @@ cp .env.example .env
 
 Fill every value with your own; `.env` is git-ignored, never commit it. `E2E_USERNAME` is the Cognito user name
 `e2e-runner`, not an e-mail address. `API_DOMAIN_NAME` is the host name only (no scheme). Optional keys:
-`AWS_CA_BUNDLE`, `PROBE_RATE_SECONDS` (default 1) and `PHASE_STEADY_SECONDS` (default 60).
+`AWS_CA_BUNDLE`, `PROBE_RATE_SECONDS` (default 1) and `PHASE_STEADY_SECONDS` (default 60). `ENV_TYPE` is `dev` (resource names and the SSM path `/drdemo/dev/cognito/*`).
 
 ## Commands
 
@@ -63,7 +63,7 @@ before the probes start and `GET /account` plus `GET /consistency` after they st
 
 ### `run`
 
-The full drill; it writes in prod (see below). The duration is an estimate: the only measured run took about 13 minutes
+The full drill; it writes in the deployed environment (see below). The duration is an estimate: the only measured run took about 13 minutes
 of drill (baseline to the ledger check) plus the 120 s lag wait, close to 14.5 minutes in total (see the phase table of
 `docs/dr-test-report.md`). Failover durations vary from run to run, so plan for about 15 minutes.
 
@@ -101,7 +101,7 @@ Each `probe-smoke` and `run` writes a folder `reports/e2e/<UTC timestamp>/` (git
 
 The console shows the same lines and a final summary.
 
-## What the drill writes in prod
+## What the drill writes in the deployed environment
 
 - Net-zero ledger entries through the public API: the write probe alternates a deposit and a withdrawal of 0.01.
   An odd number of acknowledged movements leaves the balance 0.01 higher.

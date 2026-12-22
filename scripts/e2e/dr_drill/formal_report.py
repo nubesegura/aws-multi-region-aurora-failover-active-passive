@@ -115,10 +115,11 @@ TEXTS: Mapping[str, Mapping[str, str]] = {
         "of the planned switchover) and where the time goes. The 15-minute RTO target of the "
         "project is a target, not a result of this report.",
         "h_method": "## Method",
-        "method": "A runner on a workstation drives the real prod environment through the public "
-        "API and the GitHub workflows. Phases, in order: `baseline` (steady load on the primary "
-        "region), `fence` (the `simulate-outage` workflow throttles the functions of the primary "
-        "region to zero), `to-secondary` (the `failover` workflow promotes the secondary region), "
+        "method": "A runner on a workstation drives the real deployed environment through the "
+        "public API and the GitHub workflows. Phases, in order: `baseline` (steady load on the "
+        "primary region), `fence` (the `simulate-outage` workflow throttles the functions of the "
+        "primary region to zero), `to-secondary` (the `failover` workflow promotes the secondary "
+        "region), "
         "`steady-secondary`, `to-primary` (the `failover` workflow fails back), `steady-primary` "
         "and `consistency` (final ledger check). Four probes run for the whole drill: a write "
         "probe (one attempt every {rate} s, deposits and withdrawals of {amount} alternating, "
@@ -343,11 +344,11 @@ TEXTS: Mapping[str, Mapping[str, str]] = {
         "(RPO del switchover planificado) y en qué se va el tiempo. La meta de RTO de 15 minutos "
         "del proyecto es una meta, no un resultado de este informe.",
         "h_method": "## Método",
-        "method": "Un runner en una estación de trabajo maneja el entorno prod real mediante la "
-        "API pública y los workflows de GitHub. Fases, en orden: `baseline` (carga estable sobre "
-        "la región primaria), `fence` (el workflow `simulate-outage` limita a cero las funciones "
-        "de la región primaria), `to-secondary` (el workflow `failover` promueve la región "
-        "secundaria), `steady-secondary`, `to-primary` (el workflow `failover` vuelve a la "
+        "method": "Un runner en una estación de trabajo maneja el entorno desplegado real mediante "
+        "la API pública y los workflows de GitHub. Fases, en orden: `baseline` (carga estable "
+        "sobre la región primaria), `fence` (el workflow `simulate-outage` limita a cero las "
+        "funciones de la región primaria), `to-secondary` (el workflow `failover` promueve la "
+        "región secundaria), `steady-secondary`, `to-primary` (el workflow `failover` vuelve a la "
         "primaria), `steady-primary` y `consistency` (verificación final del libro mayor). Cuatro "
         "sondas corren durante todo el simulacro: una de escritura (un intento cada {rate} s, "
         "depósitos y retiros de {amount} alternados, de modo que el libro queda neto en cero; un "

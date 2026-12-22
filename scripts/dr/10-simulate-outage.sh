@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 10-simulate-outage.sh - simulate (not reproduce) the loss of a region by fencing its functions (requirement 7.4).
+# 10-simulate-outage.sh - simulate (not reproduce) the loss of a region by fencing its functions.
 #
 # Sets reserved concurrency 0 on the six API functions of the region: every request to that region is throttled by
 # Lambda (HTTP 429/500 from API Gateway). The database is NOT touched. The same mechanism fences the old region

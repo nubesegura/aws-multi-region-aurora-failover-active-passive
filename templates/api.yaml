@@ -5,8 +5,8 @@ Description: >-
   regional custom domain with an ACM certificate, logs and alarms. The same template is deployed in both data regions.
 # Naming: names are <acronym>-<region without dashes>-drdemo-<descriptor>-<EnvType>. The region code is derived from
 # AWS::Region with Join/Split, so no region, account or environment literal appears in this template.
-# Reserved concurrency is intentionally NOT set here (accepted deviation D26): the DR drill sets it to 0 and removes it
-# from the CLI, and a template value would drift or be reverted by the next stack update (design C21).
+# Reserved concurrency is intentionally NOT set here: the DR drill sets it to 0 and removes it
+# from the CLI, and a template value would drift or be reverted by the next stack update.
 # Mitigation for the database connection load: stage throttling (ThrottleRate/ThrottleBurst), the
 # 20 second function timeout and one database connection per warm execution environment.
 # A database-side max_connections limit was not added: it is not verified offline and a low value could lock out admin access.
@@ -21,7 +21,7 @@ Metadata:
 Parameters:
   EnvType:
     Type: String
-    Default: prod
+    Default: dev
     AllowedValues: [dev, prod]
     Description: Environment tier, used in names, in the stage name and in the env-type tag. Project rule is dev and prod only.
   ApiDomainName:
@@ -52,7 +52,7 @@ Parameters:
     Description: >-
       Comma-separated list of exactly two https:// origins, no spaces (monitoring site, then banking site;
       https://<id>.cloudfront.net). The functions echo the request origin only when it is in the list. The gateway layer
-      (preflight and gateway-generated errors) answers with a wildcard origin, see A16 and gap G6.
+      (preflight and gateway-generated errors) answers with a wildcard origin, because one static header cannot hold two origins.
   DbEndpoint:
     Type: String
     MinLength: 1
@@ -116,7 +116,7 @@ Parameters:
     Type: String
     Default: ''
     AllowedPattern: ^$|^arn:aws[a-z-]*:iam::[0-9]{12}:policy/.+$
-    Description: Optional permissions boundary for the function roles. Empty means none (accepted deviation D15).
+    Description: Optional permissions boundary for the function roles. Empty means none.
 
 Conditions:
   HasBoundary: !Not [!Equals [!Ref PermissionsBoundaryArn, '']]
@@ -155,9 +155,9 @@ Resources:
       checkov:
         skip:
           - id: CKV_AWS_116
-            comment: "Synchronous API Gateway invocation only: a DLQ applies to asynchronous invocations (D19)."
+            comment: "Synchronous API Gateway invocation only: a DLQ applies to asynchronous invocations."
           - id: CKV_AWS_115
-            comment: "Reserved concurrency is set from the CLI by the DR drill and must not be managed by the template (design C21)."
+            comment: "Reserved concurrency is set from the CLI by the DR drill and must not be managed by the template."
           - id: CKV_AWS_173
             comment: "The environment variables hold only host name, port, database name, user name, origins, log level and public client IDs; no secret exists (IAM database authentication)."
     Properties:
@@ -187,9 +187,9 @@ Resources:
       checkov:
         skip:
           - id: CKV_AWS_116
-            comment: "Synchronous API Gateway invocation only: a DLQ applies to asynchronous invocations (D19)."
+            comment: "Synchronous API Gateway invocation only: a DLQ applies to asynchronous invocations."
           - id: CKV_AWS_115
-            comment: "Reserved concurrency is set from the CLI by the DR drill and must not be managed by the template (design C21)."
+            comment: "Reserved concurrency is set from the CLI by the DR drill and must not be managed by the template."
           - id: CKV_AWS_173
             comment: "The environment variables hold only host name, port, database name, user name, origins, log level and public client IDs; no secret exists (IAM database authentication)."
     Properties:
@@ -219,9 +219,9 @@ Resources:
       checkov:
         skip:
           - id: CKV_AWS_116
-            comment: "Synchronous API Gateway invocation only: a DLQ applies to asynchronous invocations (D19)."
+            comment: "Synchronous API Gateway invocation only: a DLQ applies to asynchronous invocations."
           - id: CKV_AWS_115
-            comment: "Reserved concurrency is set from the CLI by the DR drill and must not be managed by the template (design C21)."
+            comment: "Reserved concurrency is set from the CLI by the DR drill and must not be managed by the template."
           - id: CKV_AWS_173
             comment: "The environment variables hold only host name, port, database name, user name, origins, log level and public client IDs; no secret exists (IAM database authentication)."
     Properties:
@@ -251,9 +251,9 @@ Resources:
       checkov:
         skip:
           - id: CKV_AWS_116
-            comment: "Synchronous API Gateway invocation only: a DLQ applies to asynchronous invocations (D19)."
+            comment: "Synchronous API Gateway invocation only: a DLQ applies to asynchronous invocations."
           - id: CKV_AWS_115
-            comment: "Reserved concurrency is set from the CLI by the DR drill and must not be managed by the template (design C21)."
+            comment: "Reserved concurrency is set from the CLI by the DR drill and must not be managed by the template."
           - id: CKV_AWS_173
             comment: "The environment variables hold only host name, port, database name, user name, origins and log level; no secret exists (IAM database authentication)."
     Properties:
@@ -284,9 +284,9 @@ Resources:
       checkov:
         skip:
           - id: CKV_AWS_116
-            comment: "Synchronous API Gateway invocation only: a DLQ applies to asynchronous invocations (D19)."
+            comment: "Synchronous API Gateway invocation only: a DLQ applies to asynchronous invocations."
           - id: CKV_AWS_115
-            comment: "Reserved concurrency is set from the CLI by the DR drill and must not be managed by the template (design C21)."
+            comment: "Reserved concurrency is set from the CLI by the DR drill and must not be managed by the template."
           - id: CKV_AWS_173
             comment: "The environment variables hold only host name, port, database name, user name, origins, log level and public client IDs; no secret exists (IAM database authentication)."
     Properties:
@@ -316,9 +316,9 @@ Resources:
       checkov:
         skip:
           - id: CKV_AWS_116
-            comment: "Synchronous API Gateway invocation only: a DLQ applies to asynchronous invocations (D19)."
+            comment: "Synchronous API Gateway invocation only: a DLQ applies to asynchronous invocations."
           - id: CKV_AWS_115
-            comment: "Reserved concurrency is set from the CLI by the DR drill and must not be managed by the template (design C21)."
+            comment: "Reserved concurrency is set from the CLI by the DR drill and must not be managed by the template."
           - id: CKV_AWS_173
             comment: "The environment variables hold only host name, port, database name, user name, origins, log level and public client IDs; no secret exists (IAM database authentication)."
     Properties:
@@ -454,7 +454,7 @@ Resources:
 
   # ---------------------------------------------------------------- Function roles (one per function)
   # Each role: rds-db:connect on one database user of this cluster, log writes to its own log group, and the
-  # Lambda VPC network interface actions (Resource "*" is required by Lambda, deviation D17).
+  # Lambda VPC network interface actions (Resource "*" is required by Lambda).
   # No kms, secretsmanager, iam or sts actions.
   CreateTransactionRole:
     Type: AWS::IAM::Role
@@ -462,7 +462,7 @@ Resources:
       checkov:
         skip:
           - id: CKV_AWS_111
-            comment: "ec2 network interface actions need Resource * for VPC-attached Lambda functions (D17); every other statement is scoped to an ARN."
+            comment: "ec2 network interface actions need Resource * for VPC-attached Lambda functions; every other statement is scoped to an ARN."
     Properties:
       RoleName: !Sub ['iamr-${RC}-drdemo-create-transaction-${EnvType}', {RC: !Join ['', !Split ['-', !Ref 'AWS::Region']]}]
       MaxSessionDuration: 3600
@@ -520,7 +520,7 @@ Resources:
       checkov:
         skip:
           - id: CKV_AWS_111
-            comment: "ec2 network interface actions need Resource * for VPC-attached Lambda functions (D17); every other statement is scoped to an ARN."
+            comment: "ec2 network interface actions need Resource * for VPC-attached Lambda functions; every other statement is scoped to an ARN."
     Properties:
       RoleName: !Sub ['iamr-${RC}-drdemo-list-transactions-${EnvType}', {RC: !Join ['', !Split ['-', !Ref 'AWS::Region']]}]
       MaxSessionDuration: 3600
@@ -578,7 +578,7 @@ Resources:
       checkov:
         skip:
           - id: CKV_AWS_111
-            comment: "ec2 network interface actions need Resource * for VPC-attached Lambda functions (D17); every other statement is scoped to an ARN."
+            comment: "ec2 network interface actions need Resource * for VPC-attached Lambda functions; every other statement is scoped to an ARN."
     Properties:
       RoleName: !Sub ['iamr-${RC}-drdemo-get-stats-${EnvType}', {RC: !Join ['', !Split ['-', !Ref 'AWS::Region']]}]
       MaxSessionDuration: 3600
@@ -636,7 +636,7 @@ Resources:
       checkov:
         skip:
           - id: CKV_AWS_111
-            comment: "ec2 network interface actions need Resource * for VPC-attached Lambda functions (D17); every other statement is scoped to an ARN."
+            comment: "ec2 network interface actions need Resource * for VPC-attached Lambda functions; every other statement is scoped to an ARN."
     Properties:
       RoleName: !Sub ['iamr-${RC}-drdemo-get-health-${EnvType}', {RC: !Join ['', !Split ['-', !Ref 'AWS::Region']]}]
       MaxSessionDuration: 3600
@@ -694,7 +694,7 @@ Resources:
       checkov:
         skip:
           - id: CKV_AWS_111
-            comment: "ec2 network interface actions need Resource * for VPC-attached Lambda functions (D17); every other statement is scoped to an ARN."
+            comment: "ec2 network interface actions need Resource * for VPC-attached Lambda functions; every other statement is scoped to an ARN."
     Properties:
       RoleName: !Sub ['iamr-${RC}-drdemo-get-account-${EnvType}', {RC: !Join ['', !Split ['-', !Ref 'AWS::Region']]}]
       MaxSessionDuration: 3600
@@ -752,7 +752,7 @@ Resources:
       checkov:
         skip:
           - id: CKV_AWS_111
-            comment: "ec2 network interface actions need Resource * for VPC-attached Lambda functions (D17); every other statement is scoped to an ARN."
+            comment: "ec2 network interface actions need Resource * for VPC-attached Lambda functions; every other statement is scoped to an ARN."
     Properties:
       RoleName: !Sub ['iamr-${RC}-drdemo-get-consistency-${EnvType}', {RC: !Join ['', !Split ['-', !Ref 'AWS::Region']]}]
       MaxSessionDuration: 3600
@@ -811,7 +811,7 @@ Resources:
       checkov:
         skip:
           - id: CKV_AWS_73
-            comment: "No X-Ray: the functions have no route to the X-Ray API from the private subnets (D14)."
+            comment: "No X-Ray: the functions have no route to the X-Ray API from the private subnets."
           - id: CKV_AWS_120
             comment: "Caching is off on purpose: the stats and the health must always reflect the database and cache clusters bill per hour."
     Properties:
@@ -830,7 +830,7 @@ Resources:
             UserPoolArn: !Ref CognitoUserPoolArn
             Identity:
               Header: Authorization
-      # A16 and gap G6: one static header cannot hold two origins, so the gateway layer (preflight and the errors the
+      # One static header cannot hold two origins, so the gateway layer (preflight and the errors the
       # gateway itself generates: missing/invalid token, throttle, fenced function) answers '*'. No cookies are used:
       # the Bearer token travels in the Authorization header. The functions echo the exact origin from ALLOWED_ORIGINS.
       Cors:
@@ -867,7 +867,7 @@ Resources:
               Access-Control-Allow-Methods: "'GET,POST,OPTIONS'"
       AccessLogSetting:
         DestinationArn: !GetAtt AccessLogGroup.Arn
-        # No request or response bodies, no raw tokens (only verified caller sub and username claims, requirement 2.8).
+        # No request or response bodies, no raw tokens (only verified caller sub and username claims).
         Format: '{"requestId":"$context.requestId","sourceIp":"$context.identity.sourceIp","requestTime":"$context.requestTime","httpMethod":"$context.httpMethod","resourcePath":"$context.resourcePath","status":"$context.status","protocol":"$context.protocol","responseLatency":"$context.responseLatency","integrationStatus":"$context.integrationStatus","authorizerLatency":"$context.authorizer.latency","sub":"$context.authorizer.claims.sub","username":"$context.authorizer.claims.cognito:username","errorMessage":"$context.error.message"}'
       MethodSettings:
         - ResourcePath: /*

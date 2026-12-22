@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # 45-consistency.sh - ask the API to replay the whole ledger and prove that no movement was lost or duplicated
-# (requirements 7.1 and 9.1; gate of the failover drill).
+# (gate of the failover drill).
 #
 # Calls GET /consistency on https://<API_DOMAIN_NAME> and prints the report fields (movement count, total deposited,
 # total withdrawn, replayed and stored balance, balance and chain checks, duplicated keys, counts per region, first
@@ -43,7 +43,7 @@ if is_dry_run; then
 fi
 
 # Checked here (exit 1) because exit 2 of require_env would be confused with "truncated".
-[[ -n "${API_DOMAIN_NAME:-}" ]] || die "API_DOMAIN_NAME is required (GitHub variable of the prod environment)"
+[[ -n "${API_DOMAIN_NAME:-}" ]] || die "API_DOMAIN_NAME is required (GitHub variable of the dev environment)"
 [[ -n "${COGNITO_ID_TOKEN:-}" ]] || die "COGNITO_ID_TOKEN is required (an ID token of a demo user from the primary or standby pool)"
 api_init
 trap api_cleanup EXIT

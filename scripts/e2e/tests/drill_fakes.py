@@ -185,7 +185,7 @@ class FakeWorkflows:
         steps = (StepTiming("Run 10-simulate-outage.sh", conclusion, start, self.time.utc()),)
         if self._current.startswith("failover"):
             steps = (StepTiming(VALIDATE, conclusion, start, self.time.utc()),)
-        job = JobTiming("prod", conclusion, start, self.time.utc(), steps)
+        job = JobTiming("dev", conclusion, start, self.time.utc(), steps)
         return RunDetails(
             run_id, self.run_status, conclusion, start, start, self.time.utc(), (job,)
         )
@@ -203,7 +203,7 @@ class FakeObservers:
     def fence_state(self, region: str) -> dict[str, int | None]:
         self._maybe_fail()
         value = 0 if region in self.fenced_regions else None
-        return {f"fnc-{region.replace('-', '')}-drdemo-fn{n}-prod": value for n in range(6)}
+        return {f"fnc-{region.replace('-', '')}-drdemo-fn{n}-dev": value for n in range(6)}
 
     def writer_region(self) -> str | None:
         self._maybe_fail()

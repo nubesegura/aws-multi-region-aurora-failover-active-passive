@@ -30,7 +30,7 @@ SETTINGS = {
     "AWS_PROFILE": "test-profile",
     "AWS_REGION_PRIMARY": "us-east-2",
     "AWS_REGION_SECONDARY": "us-west-2",
-    "ENV_TYPE": "prod",
+    "ENV_TYPE": "dev",
     "COGNITO_REPLICATION_TIMEOUT": "60",
     "DEMO_BANK_EMAIL": EMAILS["bank-operator"],
     "DEMO_DASHBOARD_EMAIL": EMAILS["dashboard-viewer"],
@@ -117,7 +117,7 @@ def test_load_env_file_and_resolve_config_precedence(tmp_path: Path) -> None:
     assert cfg_from_file.aws_profile == "custom-admin-profile"
     assert cfg_from_file.primary_region == "us-east-2"
     assert cfg_from_file.replica_region == "us-west-2"
-    assert cfg_from_file.env_type == "prod"
+    assert cfg_from_file.env_type == "dev"
     assert cfg_from_file.replication_timeout_seconds == 60.0
     assert cfg_from_file.emails == EMAILS
 
@@ -143,12 +143,12 @@ def test_discover_user_pool_ids_from_ssm_in_both_regions() -> None:
     primary_ssm = FakeSsmClient(pool_id=POOL_ID)
     replica_ssm = FakeSsmClient(pool_id=POOL_ID)
 
-    primary_id, replica_id = pu.discover_user_pool_ids(primary_ssm, replica_ssm, env_type="prod")
+    primary_id, replica_id = pu.discover_user_pool_ids(primary_ssm, replica_ssm, env_type="dev")
 
     assert primary_id == POOL_ID
     assert replica_id == POOL_ID
-    assert primary_ssm.calls == ["/drdemo/prod/cognito/UserPoolId"]
-    assert replica_ssm.calls == ["/drdemo/prod/cognito/UserPoolId"]
+    assert primary_ssm.calls == ["/drdemo/dev/cognito/UserPoolId"]
+    assert replica_ssm.calls == ["/drdemo/dev/cognito/UserPoolId"]
 
 
 def test_discover_user_pool_ids_raises_provisioning_error_on_ssm_failure() -> None:
@@ -156,7 +156,7 @@ def test_discover_user_pool_ids_raises_provisioning_error_on_ssm_failure() -> No
     replica_ssm = FakeSsmClient(pool_id=POOL_ID)
 
     with pytest.raises(pu.ProvisioningError, match="UserPoolId"):
-        pu.discover_user_pool_ids(primary_ssm, replica_ssm, env_type="prod")
+        pu.discover_user_pool_ids(primary_ssm, replica_ssm, env_type="dev")
 
 
 @pytest.mark.parametrize(

@@ -1,30 +1,30 @@
 #!/usr/bin/env bash
-# sync-github-env.sh - Synchronize GitHub Environment variables and secrets from local prod.env
+# sync-github-env.sh - Synchronize GitHub Environment variables and secrets from local dev.env
 #
-# Reads .github/workflows-local/prod.env and uses the GitHub CLI (gh) to populate
-# or update variables and secrets in the target GitHub Environment ("prod" by default).
+# Reads .github/workflows-local/dev.env and uses the GitHub CLI (gh) to populate
+# or update variables and secrets in the target GitHub Environment ("dev" by default).
 #
 # Prerequisites:
 #   - GitHub CLI (gh) authenticated (e.g. gh auth status)
-#   - .github/workflows-local/prod.env populated locally
+#   - .github/workflows-local/dev.env populated locally
 #
 # Usage:
-#   bash scripts/sync-github-env.sh [--env prod] [--repo owner/repo] [--dry-run]
+#   bash scripts/sync-github-env.sh [--env dev] [--repo owner/repo] [--dry-run]
 set -euo pipefail
 
-ENV_NAME="prod"
+ENV_NAME="dev"
 REPO_ARG=""
 DRY_RUN=0
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
-ENV_FILE="${REPO_ROOT}/.github/workflows-local/prod.env"
+ENV_FILE="${REPO_ROOT}/.github/workflows-local/dev.env"
 
 while (($# > 0)); do
   case "$1" in
     --env)
       shift
-      ENV_NAME="${1:-prod}"
+      ENV_NAME="${1:-dev}"
       ;;
     --repo)
       shift
@@ -100,13 +100,23 @@ for var in "${VARIABLES[@]}"; do
   fi
 done
 
-# Sync AWS_ROLE_ARN as secret if present
-if [[ -n "${AWS_ROLE_ARN:-}" ]]; then
-  if [[ "${DRY_RUN}" -eq 1 ]]; then
-    echo "[DRY-RUN] Would set secret: AWS_ROLE_ARN=***"
+# AWS_ROLE_ARN (the account baseline deploy role) is never read from the local file. The secret is created once with the
+# sentinel REPLACE_ME; the owner replaces it with the real role ARN in GitHub. An existing secret is never overwritten.
+# The first step of the deploy workflow stops while the value is still REPLACE_ME.
+if [[ "${DRY_RUN}" -eq 1 ]]; then
+  echo "[DRY-RUN] Would create secret AWS_ROLE_ARN=REPLACE_ME if it does not exist yet"
+else
+  # A failed listing (no permission, no network, unknown Environment) must stop the script: it must not be read as
+  # "the secret is missing", because the next step would then overwrite the owner's real value.
+  secret_list="$("${GH_CMD[@]}" secret list --env "${ENV_NAME}")" || {
+    echo "Error: could not list the secrets of the GitHub Environment '${ENV_NAME}' (gh secret list failed)." >&2
+    exit 1
+  }
+  if cut -f1 <<<"${secret_list}" | grep -qx "AWS_ROLE_ARN"; then
+    echo "Secret AWS_ROLE_ARN already exists: left unchanged."
   else
-    echo "Setting secret: AWS_ROLE_ARN..."
-    echo "${AWS_ROLE_ARN}" | "${GH_CMD[@]}" secret set AWS_ROLE_ARN --env "${ENV_NAME}"
+    echo "Creating secret AWS_ROLE_ARN with the value REPLACE_ME (replace it with the baseline deploy role ARN)..."
+    echo "REPLACE_ME" | "${GH_CMD[@]}" secret set AWS_ROLE_ARN --env "${ENV_NAME}"
   fi
 fi
 
