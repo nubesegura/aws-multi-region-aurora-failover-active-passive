@@ -49,7 +49,7 @@ def build(name, title, subtitle, steps, footer):
     d.text("sub", 40, 80, W - 80, 50, subtitle, fs=16, fcolor=GREY)
 
     body_h = HDR + len(steps) * ROW_H + 20
-    d.box("lane_steps", STEP_X - 10, TOP, STEP_W + 20, body_h, "GitHub Actions workflow steps",
+    d.box("lane_steps", STEP_X - 10, TOP, STEP_W + 20, body_h, "Workflow steps (measured by local runner, 2026-12-21)",
           fill="#FAFAFA", stroke=NAVY, fs=16)
     for key, (x, w, t, fill) in COLS.items():
         d.box("lane_" + key, x, TOP, w, body_h, t, fill=fill, stroke=NAVY, fs=16, dashed=(key == "glob"))
@@ -100,7 +100,7 @@ failover = [
          detail="CloudFormation update of the cognito stack in us-west-2. Users can sign in there. Measured: 41 s.",
          cells={"usw2": ("cognito", "sec", "Cognito replica attachment<br>" + chg("INACTIVE", "ACTIVE", GREEN))}),
     dict(n=3, title="Aurora planned switchover",
-         detail="Waits for replication to catch up, then swaps roles. No data loss (RPO 0). Measured: 57 s.",
+         detail="Waits for replication to catch up, then swaps roles. RPO 0: planned switchover, no writes in flight. Measured: 57 s.",
          cells={"use2": ("aurora", "db", "Aurora cluster<br>" + chg("writer", "reader", RED)),
                 "usw2": ("aurora", "db", "Aurora cluster<br>" + chg("reader", "writer", GREEN))}),
     dict(n=4, title="Switch the Route 53 weights",
@@ -129,7 +129,9 @@ failback = [
          cells={"usw2": ("cognito", "sec", "Cognito replica attachment<br>" + chg("ACTIVE", "INACTIVE", GREY))}),
     dict(n=4, title="Switch the Route 53 weights back",
          detail="Update of the dns stack (us-east-1). Users reach the API in us-east-2 again. Measured: 76 s.",
-         cells={"glob": ("route_53", "net", "Weighted records<br>use2 / usw2<br>" + chg("0 / 255", "255 / 0", GREEN))}),
+         cells={"glob": ("route_53", "net", "Weighted records<br>use2 / usw2<br>" + chg("0 / 255", "255 / 0", GREEN))},
+         notes={"usw2": "Clients still on us-west-2 got <b>503</b> for about 1 minute (01:16:56-01:17:57 UTC): the "
+                        "us-west-2 instance was restarting as a reader."}),
     dict(n=5, kind="skip", title="Validate on the public API name",
          detail="GET /health?deep=true must answer from us-east-2 with database role writer. "
                 "Skipped in the 2026-12-21 run (no Cognito token in the CLI); /health checked by hand."),
@@ -175,8 +177,8 @@ build("dr-outage-flow",
 build("dr-failover-flow",
       "Failover: us-east-2 &#8594; us-west-2 (planned switchover)",
       "Workflow <b>demo-2-failover</b> (no inputs; same as <b>failover</b>, direction to-secondary). Order matters: fence the old region, move the database, "
-      "only then move the traffic. Measured in the drill of 2026-12-21: fence 23 s, then failover 3 min 37 s "
-      "(pre-check and checks 43 s, Cognito 41 s, Aurora 57 s, DNS 76 s), RPO 0.",
+      "only then move the traffic. Measured with the local runners (drill of 2026-12-21): fence 23 s, then failover 3 min 37 s "
+      "(pre-check and checks 43 s, Cognito 41 s, Aurora 57 s, DNS 76 s), RPO 0 (planned switchover, no writes in flight).",
       failover,
       LEGEND + "<br><br><b>End state:</b> us-west-2 serves reads and writes; us-east-2 is fenced and its database is a reader "
       "that keeps receiving the replication.")
@@ -184,7 +186,7 @@ build("dr-failover-flow",
 build("dr-failback-flow",
       "Failback: us-west-2 &#8594; us-east-2 (return to the primary region)",
       "Workflow <b>demo-3-failback</b> (no inputs; same as <b>failover</b>, direction to-primary). The fence is lifted first, then the database roles, then the weights. "
-      "Measured in the drill of 2026-12-21: 3 min 15 s (unfence 23 s, Aurora 56 s, Cognito 40 s, DNS 76 s), RPO 0.",
+      "Measured with the local runners (drill of 2026-12-21): 3 min 15 s (unfence 23 s, Aurora 56 s, Cognito 40 s, DNS 76 s), RPO 0 (planned switchover, no writes in flight).",
       failback,
       LEGEND + "<br><br><b>End state:</b> back to the resting state. us-east-2 serves reads and writes; us-west-2 is a reader "
       "with the Cognito replica INACTIVE.")

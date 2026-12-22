@@ -129,7 +129,6 @@ resources and the script stops; it never retries or forces a deletion.
 |---|---|---|
 | NS record `drdemo.nube-segura.com` in the parent zone | Added by the DNS owner of the parent zone; the demo cannot and must not edit that zone | **Before the next row:** the DNS owner removes it (same change as in the README with Action `DELETE`, same values and TTL) |
 | Stacks `stk-useast1-drdemo-zone-dev` (public subzone) and `stk-useast1-drdemo-bootstrap-dev` (CloudFormation execution role and policies) | They are applied by hand and the workflow runs under the execution role, so it cannot delete them | Locally, with the owner's credentials: `AWS_PROFILE=<owner profile> bash scripts/destroy-bootstrap.sh` (typed phrase `delete-bootstrap-aws-multi-region-aurora-failover-active-passive`, `--dry-run` first). It refuses while other stacks of the demo exist or while the public DNS still delegates the subzone, deletes every record of the subzone except SOA and NS, deletes both stacks and runs the leftover check expecting nothing |
-| SSM SecureString `/drdemo/dev/api-key` (`us-east-1`), **only if it still exists from the baseline deployment** | Created by the removed `scripts/init-api-key.sh` during the first version, not by a stack; nothing uses it any more | `aws ssm delete-parameter --region us-east-1 --name /drdemo/dev/api-key` (owner credentials) |
 | Demo users `bank-operator` and `dashboard-viewer` | Live inside the Cognito pool and go with it | Nothing |
 | Account baseline (OIDC provider and deploy role, API Gateway log role, SAM artifact buckets) | Account-wide resources that are not part of this project; the destroy never deletes the buckets | Nothing |
 | Final cluster snapshots (both regions) | Deleted by step 5 by default. Only with `--keep-final-snapshots` / `keep_final_snapshots`: a few cents per month | Step 8 prints `aws rds delete-db-cluster-snapshot --region <region> --db-cluster-snapshot-identifier <id>` for each kept snapshot |
@@ -157,5 +156,6 @@ The leftover check of step 8 does this for you with the tags; only the global `z
 `scripts/destroy-bootstrap.sh`, whose final check expects nothing but KMS keys pending deletion. Then watch the "after destroy" budget for a
 few days: billing data lags by 8 to 24 hours.
 
-The destroy procedure has not been run against the deployed account yet (still open). Treat the list above as a checklist to
-confirm, not as a guarantee.
+The destroy procedure ran against the dev account on 2026-12-22 with the local runner (`.github/workflows-local/`) and
+`scripts/destroy-bootstrap.sh`; only KMS keys pending deletion were left. The GitHub `destroy` workflow was not run there. Treat the
+list above as a checklist to confirm, not as a guarantee.

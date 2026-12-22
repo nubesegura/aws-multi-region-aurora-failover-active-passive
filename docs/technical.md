@@ -5,6 +5,7 @@ view in [functional.md](functional.md); the drill in [dr-runbook.md](dr-runbook.
 on 2026-10-14 and checked read-only afterwards; the Cognito authentication (ADR 0017) and the region realignment were deployed on
 2026-11-10 ([ADR 0017](adr/0017-cognito-multi-region-replication.md), [ADR 0018](adr/0018-region-realignment.md)); AWS behaviour that was not observed is said so in the README
 ([What was and was not verified](../README.md#what-was-and-was-not-verified)).
+The demo was then deployed to the dev account on 2026-12-20/21, drilled on 2026-12-21 and destroyed on 2026-12-22.
 
 ## Stack
 
@@ -18,7 +19,7 @@ on 2026-10-14 and checked read-only afterwards; the Cognito authentication (ADR 
 | DNS | Route 53 weighted alias records 255 / 0, changed by a script or the `failover` workflow ([ADR 0003](adr/0003-manual-weighted-routing.md)) |
 | Sites | Two static sites (HTML, CSS, JavaScript modules, no build step): the online banking app `src/bank/` and the read-only monitoring dashboard `src/dashboard/`, each in a private S3 bucket behind its own CloudFront distribution (OAC) |
 | Delivery | GitHub Actions with OIDC (account baseline deploy role), Environment `dev`, bash scripts under `scripts/` |
-| Tests | pytest with a coverage gate of 85 percent (287 tests, 99 percent at the last recorded run, 2026-10-13), `ruff`, `mypy --strict`, `import-linter`, `node --test` for both sites |
+| Tests | pytest with a coverage gate of 85 percent, `ruff`, `mypy --strict`, `import-linter`, `node --test` for both sites |
 
 ## Components
 
@@ -459,10 +460,18 @@ From the single measured drill of 2026-11-11 (planned path only):
   own validation proves no authenticated write. The runner's write probe covers it; the workflow gap remains.
 - **12 probe records were dropped by the old output guard** and are absent from the timeline, so counts and percentiles cover slightly
   fewer attempts than the probes made. The pattern that matched was not investigated.
-- **One drill run so far:** the RTO is a single sample, with no range. The RPO is the one of a planned switchover (0 by construction);
+- **One instrumented drill run:** the RTO is a single sample, with no range. The RPO is the one of a planned switchover (0 by construction);
   the unplanned failover was not exercised. The replication lag is only a bound.
 - **`AuroraGlobalDBRPOLag` returned datapoints** (maximum 1531 ms) although the repository does not set `rds.global_db_rpo`; the reason
   was not verified.
+
+### Known limits (2026-12-21)
+
+From the dev account drill (planned path, local runners):
+
+- **Dashboard after a switch:** the monitoring dashboard can stay `Service unavailable` while the API already answers from the other
+  region. The likely cause is that the browser reuses its HTTP/2 connection to the fenced region. Open it in a new private window.
+- **Failback is not transparent:** clients still on `us-west-2` got `503 database_unavailable` for about 1 minute.
 
 ## Runbook summary
 

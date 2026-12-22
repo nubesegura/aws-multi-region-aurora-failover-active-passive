@@ -9,18 +9,18 @@ Versión en inglés (fuente): [docs/dr-runbook.md](../docs/dr-runbook.md). Esta 
 > 2. La replicación de Aurora Global Database es **asíncrona**. El retraso habitual es de aproximadamente un segundo, así
 >    que un failover no planificado puede perder las escrituras de más o menos el último segundo. Es un valor típico, no
 >    una garantía. Un switchover planificado no pierde nada.
-> 3. **El simulacro planificado se ejecutó en AWS dos veces** (en una cuenta de AWS anterior, en el entorno `dev` anterior; la demo está ahora configurada para la cuenta dev): a mano el 2026-10-14 y, con el runner automatizado, el 2026-11-11 (ver
+> 3. **El simulacro planificado se ejecutó en AWS tres veces**: dos en una cuenta de AWS anterior (entorno `prod` anterior; a mano el 2026-10-14 y, con el runner automatizado, el 2026-11-11) y una en la cuenta dev el 2026-12-21 con los runners locales (ver
 >    [Valores observados](#valores-observados) y el [informe de pruebas del simulacro](dr-test-report.md)).
 >    El **camino no planificado (U1 a U8) y la reconstrucción manual de un secundario (U7) nunca se ejecutaron**: se escribieron a
 >    partir de la documentación de AWS. Hazlos antes en una cuenta desechable.
-> 4. El objetivo de RTO es de 15 minutos. En la única ejecución medida, la del 2026-11-11, el RTO de escritura fue de 196,8 s hacia el
+> 4. El objetivo de RTO es de 15 minutos. En la última ejecución instrumentada, la del 2026-11-11 (cuenta anterior), el RTO de escritura fue de 196,8 s hacia el
 >    secundario y de 82,7 s de vuelta al primario (todo el simulacro, de la línea base a la comprobación del ledger, duró unos 12 minutos);
 >    una ejecución no es una garantía.
 > 5. La protección contra borrado está **desactivada** en `parameters/dev.json` (`DeletionProtection` es `false`, porque la demo se destruye
 >    tras usarla); el procedimiento de destrucción la desactiva primero de todos modos, tras una confirmación escrita. El archivo `prod` anterior la tenía en `true`.
 > 6. Los valores del 2026-10-14 de más abajo son historia de la **época de la API key**. Desde el ADR 0017 la API usa ID tokens
->    Bearer de Cognito y el workflow `failover` también activa y desactiva la réplica de Cognito (unos 40 s por dirección). La medición
->    vigente es el simulacro del 2026-11-11 del [informe de pruebas](dr-test-report.md).
+>    Bearer de Cognito y el workflow `failover` también activa y desactiva la réplica de Cognito (unos 40 s por dirección). La última medición
+>    instrumentada es el simulacro del 2026-11-11 del [informe de pruebas](dr-test-report.md).
 
 ## Hoja de referencia rápida
 
@@ -132,7 +132,14 @@ local `.github/workflows-local/failover.sh` lo hace por ti.
 
 ## Valores observados
 
-### Simulacro medido (2026-11-11, vigente)
+### Ejecución en la cuenta dev (2026-12-21)
+
+Switchover planificado de ida y vuelta con los runners locales de `.github/workflows-local/`: fence 23 s, failover 3 min 37 s (paso
+de Aurora 57 s), failback 3 min 15 s (paso de Aurora 56 s), cerca de 1 minuto de `503` en el failback. El switchover informó RPO 0,
+sin escrituras en curso, así que no es evidencia del RPO. Tras el failback el operador vio en el dashboard el ledger como consistente
+(la salida no se guardó).
+
+### Simulacro medido (2026-11-11, última medición instrumentada, cuenta anterior)
 
 Un simulacro planificado automatizado, de ida y vuelta, sobre el demo desplegado con autenticación Cognito (una ejecución, no estadísticas). Medido en la cuenta de AWS anterior (entorno `prod` anterior), no en la cuenta dev.
 Tablas completas, método y límites: [informe de pruebas del simulacro](dr-test-report.md). Veredicto PASS.
@@ -361,7 +368,7 @@ sea el writer; si los roles están intercambiados, deshaz primero el paso 2, por
 2. Carpeta Postman `04 DR drill`: `Drill: where am I served from (stats)`, `Drill: health deep (region and role)`,
    `Drill: write probe` y `Drill: header matches body region` pasan. `served_by_region` es `us-west-2`.
 3. Algunos clientes aún pueden llegar a `us-east-2` durante un tiempo (cachés de resolvers, conexiones keep-alive que
-   ignoran el DNS): recarga la pestaña del dashboard si se queda en la región antigua. Reciben errores, no divergencia de
+   ignoran el DNS): si el dashboard se queda en la región antigua o muestra `Service unavailable`, ábrelo en una ventana privada nueva. Reciben errores, no divergencia de
    datos, porque `us-east-2` tiene fence y su base de datos ahora es reader.
 
 **Cómo deshacer.** No hay nada que deshacer; la validación solo añade una fila de prueba si pediste `--probe`.
@@ -390,6 +397,10 @@ Comprueba que el clúster de `us-east-2` es el writer, levanta el fence (se quit
 para un clúster separado sin la frase escrita), ejecuta `30-switch-traffic.sh --to primary` (pesos 255 / 0) e imprime el
 estado del fence de ambas regiones (ninguna debería tener fence). Última línea esperada:
 `restored. Run: scripts/dr/40-validate.sh --expect-region us-east-2 --wait 180 --probe`.
+
+**Espera un corte breve en el failback:** los clientes que sigan en `us-west-2` cuando el writer vuelve reciben
+`503 database_unavailable` hasta que la instancia de `us-west-2` termina de reiniciarse como lectora. En la ejecución dev del
+2026-12-21 duró cerca de 1 minuto (01:16:56 a 01:17:57 UTC); Aurora estuvo unos 13 s sin writer.
 
 **5c. Validar**
 
@@ -665,7 +676,7 @@ demo (los pesos serán entonces 0 / 255) y destruyes todo al final.
 | `20-promote.sh`: `switchover request failed (nothing else was changed)` | API de RDS de la región del writer antiguo inalcanzable o falta un permiso | Reintenta con `--api-region us-west-2` |
 | `20-promote.sh`: `the cluster in us-west-2 is not a member of ...` | Un failover no planificado anterior lo separó, o el clúster global ya no existe | Sigue U7 |
 | `30-switch-traffic.sh`: `... is reader, not the writer. Promote it first` | El tráfico debe seguir a la promoción | Ejecuta antes el paso 2 (o 5a) |
-| `40-validate.sh`: `expected region ... was not reached` | Cachés de DNS y keep-alive | Espera, recarga la pestaña del dashboard, revisa los pesos con `00-precheck.sh` |
+| `40-validate.sh`: `expected region ... was not reached` | Cachés de DNS y keep-alive | Espera, abre el dashboard en una ventana privada nueva, revisa los pesos con `00-precheck.sh` |
 | `503 database_read_only` tras el cambio | El DNS se movió antes de promover la base de datos, o la promoción no ha terminado | Revisa los roles con `00-precheck.sh`; termina la promoción; `Retry-After` es 5 s |
 | `503 database_unavailable` justo después de una promoción | Se están reemplazando las conexiones con el writer antiguo, o falló la autenticación o venció un statement | Repite la solicitud tras unos segundos; si persiste, revisa los roles con `00-precheck.sh` y los logs de las funciones |
 | `500 internal_error` | Un error de base de datos que no es de conectividad ni de rol (esquema, datos o un bug) | Lee el grupo de logs de la función (campos `sqlstate` y `kind`; no se registran cuerpos) |
@@ -678,5 +689,5 @@ demo (los pesos serán entonces 0 / 255) y destruyes todo al final.
 | `failover` to-secondary se detiene en "Primary region not fenced" | Las funciones del primario no están en concurrencia 0 | Ejecuta antes `simulate-outage` con `fence` |
 | `20-promote.sh`: `no replication lag datapoint ... after waiting` | El secundario nuevo aún no publicó la métrica, o la consulta de la métrica falló | Ejecuta `00-precheck.sh`, espera unos minutos y repite el paso; no uses `--force` salvo que aceptes el riesgo |
 | `--undo` o `60-restore.sh` pide `unfence-standalone ...` | El clúster no es miembro del clúster global | No levantes el fence hasta terminar U7 |
-| El dashboard sigue sin disponibilidad tras el paso 3 | Caché de resolvers o de conexiones, pestaña antigua | Recarga forzada; espera hasta unos minutos; ejecuta `40-validate.sh --wait 180` |
+| El dashboard sigue sin disponibilidad tras el paso 3 | Caché de resolvers o de conexiones, pestaña antigua | Abre una ventana privada nueva; espera hasta unos minutos; ejecuta `40-validate.sh --wait 180` |
 | `ROLLBACK_COMPLETE` u otro stack atascado | Un despliegue anterior falló | Investiga con `aws cloudformation describe-stack-events`; los scripts nunca borran ni reintentan un stack atascado |

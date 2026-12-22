@@ -11,7 +11,9 @@ the drill, and destroy it.
 > figures are an **unverified estimate** (see [Cost](#cost)). Destroy it when you are done.
 >
 > The earlier results below (2026-10-14 to 2026-11-11) were measured in a previous AWS account, with the former `prod` environment. The demo
-> is now configured for the dev account and the `dev` environment (one more run is planned there; no result of it is recorded yet).
+> is now configured for the dev account and the `dev` environment. It was deployed there on 2026-12-20/21, drilled on 2026-12-21
+> (planned switchover there and back, no automated runner) and destroyed on 2026-12-22, all with the local runners in
+> `.github/workflows-local/` (see [What was and was not verified](#what-was-and-was-not-verified)).
 >
 > The demo was deployed to one AWS account on 2026-10-14; the Cognito authentication (ADR 0017) was deployed and checked working
 > on 2026-11-10; an automated planned switchover drill was measured there and back on 2026-11-11 (one run, see the
@@ -283,7 +285,7 @@ Full breakdown and recommended budget alerts: [docs/cost-and-cleanup.md](docs/co
    asks for a typed phrase, deletes every record of the subzone except SOA and NS, deletes the `zone` stack and the `bootstrap` stack
    (`stk-useast1-drdemo-zone-dev`, `stk-useast1-drdemo-bootstrap-dev`) and repeats the leftover check, which this time expects nothing.
 5. **Delete by hand afterwards** (details and commands in [docs/cost-and-cleanup.md](docs/cost-and-cleanup.md)):
-   - the SSM parameter `/drdemo/dev/api-key` if it still exists (nothing uses it any more), and any CloudWatch log groups still listed;
+   - any CloudWatch log groups still listed;
    - any Aurora cluster you created by hand during the unplanned-failover rebuild;
    - the GitHub Environment variables and secrets, and your budget alerts, if the demo is over.
 
@@ -296,6 +298,15 @@ The account baseline (OIDC provider, deploy role, API Gateway log role, artifact
 of the previous account after two deploy runs (the first failed on a Cognito encryption setting and was fixed). **Not yet done after that deployment:** a token
 issued through the replica has not been checked against the `us-west-2` authorizer's `iss` in a recorded run, and the owner-side
 verification of the confirmation of the alert e-mail subscription is open.
+
+**Dev account run (2026-12-20 to 2026-12-22, `dev` environment).** Deploy, drill and teardown used the local runners in
+`.github/workflows-local/`; the GitHub workflows were not run for this account, so GitHub deploy and destroy have never run in `dev`.
+The drill of 2026-12-21 was a planned switchover: fence 23 s, failover 3 min 37 s (Aurora step 57 s), failback 3 min 15 s (Aurora
+step 56 s). In the failback, clients still on `us-west-2` got `503 database_unavailable` for about 1 minute (01:16:56 to 01:17:57 UTC).
+The switchover reported no data lost (RPO 0), but no writes were in flight, so this is not
+evidence of the RPO. After the failback the operator saw the dashboard's ledger check report the ledger as consistent (the output was
+not saved). The automated runner, `scripts/dr/40-validate.sh` and a deployment verification were not run. The teardown ran
+on 2026-12-22 from 03:49 to 04:21 UTC (12 stacks); only KMS keys pending deletion were left.
 
 **Cognito-era drill measured (2026-11-11; one run, planned path only).** The automated runner (`scripts/e2e`) drove the fence,
 `failover` to-secondary and `failover` to-primary on the deployed environment of the previous account. Verdict PASS; write RTO 196.8 s to-secondary and
@@ -317,13 +328,13 @@ in two hours, mandatory tags. The unauthenticated `GET /health` answered `403` a
 **Drill observed on 2026-10-14 (history, API key era).** A planned drill there and back: fence 41 s; `failover` to-secondary 195 s (switchover 36 s, DNS change about 70 s);
 to-primary 170 s (switchover 35 s); writes unavailable about 35 to 40 s per switchover; ledger consistent after both
 ([runbook](docs/dr-runbook.md#observed-values-2026-10-14-history); values from the workflow runs, one run each). These are total workflow
-durations; the current measurement is the 2026-11-11 drill above.
+durations; the last instrumented measurement is the 2026-11-11 drill above.
 
 **Checked offline** (CI runs these commands, except `sam build`; last recorded results are from 2026-10-13, before the network stack split,
 and this documentation stage did not re-run them):
 
-- Backend: `ruff check`, `ruff format --check`, `mypy --strict`, `import-linter`, and 287 `pytest` tests with fakes and fake database
-  connections, 99 percent coverage (CI gate: 85 percent).
+- Backend: `ruff check`, `ruff format --check`, `mypy --strict`, `import-linter`, and `pytest` tests with fakes and fake database
+  connections (CI coverage gate: 85 percent).
 - Both sites: `node --test` and a JavaScript syntax check; both were also exercised against a local mock API (`scripts/dashboard-mock.mjs`).
 - Templates: `cfn-lint`, `sam validate --lint` and a grep that forbids internet gateways, NAT and endpoints. No security scanner of
   the templates runs in CI at the moment; the `checkov` skip notes in the templates come from an earlier version.
@@ -336,13 +347,13 @@ and this documentation stage did not re-run them):
 
 - The unplanned failover (`--allow-data-loss`), the measurement of the data gap and the manual rebuild of a secondary in `us-east-2`
   (written from the AWS documentation, never run).
-- The destroy procedure on the deployed account (still open) and what is left behind.
+- The GitHub `deploy` and `destroy` workflows in the `dev` account (the teardown of 2026-12-22 used the local runner).
 - Deletion protection: `parameters/dev.json` sets it to `false` for Aurora and Cognito (the demo is destroyed after use); the earlier `prod` file set `true`.
 - CloudFormation drift of the database stacks after the drill ([ADR 0005](docs/adr/0005-database-stacks-not-redeployed-during-drills.md) says it is
   expected and harmless; drift detection was not run), the permissions of the organization role beyond what the runs used, and the package
   contents of the Lambda functions.
 - The cost figures, the "RPO about one second" figure of the unplanned path (a typical value, not a guarantee), the 15-minute RTO as a
-  guarantee (it was measured once, on 2026-11-11, planned path only), and the time resolvers and keep-alive connections take to follow a
+  guarantee (one instrumented measurement, on 2026-11-11, planned path only), and the time resolvers and keep-alive connections take to follow a
   weight change.
 - That CloudTrail and budget alerts exist in the account (assumed, outside this project).
 
