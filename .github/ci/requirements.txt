@@ -2,5 +2,5 @@
 # Pinned by version; Dependabot (pip, directory /.github/ci) proposes updates.
 aws-sam-cli==1.166.2
 cfn-lint==1.53.3
-shellcheck-py==0.11.0.1
+shellcheck-py==0.12.0.1
 actionlint-py==1.7.12.25
